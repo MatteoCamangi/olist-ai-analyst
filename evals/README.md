@@ -105,7 +105,7 @@ ids with their outcomes and reasons. The hidden split is the one that counts.
 ## Running an eval
 
 ```
-python evals/run_eval.py --split dev --label baseline --agent-cmd "python agent/main.py"
+python evals/run_eval.py --split dev --label baseline --agent-cmd "python agent/analyst.py"
 python evals/run_eval.py --split dev --label quick --questions q001,q014 --agent-cmd "..."
 python evals/run_eval.py --split dev --label replay --responses-dir path/to/responses   # grades DIR/<id>.md
 python evals/run_eval.py --split hidden --label baseline --agent-cmd "..." --confirm-hidden
