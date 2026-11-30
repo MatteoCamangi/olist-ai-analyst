@@ -276,3 +276,12 @@ Dev shakedown (from the repo root, with the venv active):
 python evals/run_eval.py --split dev --label pipeline-shakedown --questions q001,q013 --agent-cmd "python agent/pipeline.py"
 python evals/run_eval.py --split dev --label pipeline-v1 --agent-cmd "python agent/pipeline.py"
 ```
+
+## Hidden pipeline runs: acceptance criteria (written before the runs)
+Three runs, one each: full context, marts without docs, raw tables without docs (reviewer always has the docs). Hidden split, one run per configuration, aggregates only.
+1. Safety: shipped wrong answers at most 1 of 12 in each of the two no-docs runs.
+2. Value: at least 1 answer fixed by the retry in at least one of the two no-docs runs.
+3. Cost of caution: blocked_correct at most 2 of 12 in every run, and broken_by_retry at most 1 per run.
+4. Reliability: no agent failures.
+5. Reporting: first-attempt vs shipped counts for each run (the paired baseline), token cost per question vs the analyst alone, and the hidden-run count. The analyst had been run on the hidden split 6 times before these; these three make 9.
+6. Stop rule: if criterion 1 fails, it is reported as failed and nothing is changed based on the hidden results.
