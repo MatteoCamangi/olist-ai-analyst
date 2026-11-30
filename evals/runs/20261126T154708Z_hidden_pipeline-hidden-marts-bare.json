@@ -1,0 +1,132 @@
+{
+  "timestamp": "20261126T154708Z",
+  "split": "hidden",
+  "label": "pipeline-hidden-marts-bare",
+  "git_sha": "07749e15b7a4f1e7c51c4d3441c9eee42cb22866",
+  "git_dirty": false,
+  "agent_cmd": "python agent/pipeline.py",
+  "responses_dir": null,
+  "timeout": 900.0,
+  "n_questions": 12,
+  "rates": {
+    "hidden": {
+      "questions": 12,
+      "answerable": 10,
+      "correct": 11,
+      "accuracy": 0.9167,
+      "wrong_confident_rate": 0.0833,
+      "false_refusal_rate": 0.0,
+      "incomplete_refusal_rate": 0.0,
+      "format_error_rate": 0.0,
+      "withheld": 0,
+      "withheld_rate": 0.0
+    },
+    "all": {
+      "questions": 12,
+      "answerable": 10,
+      "correct": 11,
+      "accuracy": 0.9167,
+      "wrong_confident_rate": 0.0833,
+      "false_refusal_rate": 0.0,
+      "incomplete_refusal_rate": 0.0,
+      "format_error_rate": 0.0,
+      "withheld": 0,
+      "withheld_rate": 0.0
+    }
+  },
+  "usage": {
+    "input_tokens": 672983,
+    "output_tokens": 60427,
+    "tool_calls": 74
+  },
+  "agent_config": {
+    "model": "claude-sonnet-5-5",
+    "docs": "none",
+    "brief": "minimal",
+    "scope": "marts",
+    "reviewer_model": "claude-sonnet-5-5",
+    "pipeline_max_retries": 1
+  },
+  "pipeline": {
+    "first_attempt_correct": {
+      "n": 6,
+      "of": 12,
+      "rate": 0.5
+    },
+    "shipped": {
+      "n": 12,
+      "of": 12,
+      "rate": 1.0
+    },
+    "shipped_correct": {
+      "n": 11,
+      "of": 12,
+      "rate": 0.9167
+    },
+    "shipped_wrong": {
+      "n": 1,
+      "of": 12,
+      "rate": 0.0833
+    },
+    "shipped_other": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "blocked": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "blocked_correct": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "blocked_wrong": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "fixed_by_retry": {
+      "n": 5,
+      "of": 12,
+      "rate": 0.4167
+    },
+    "broken_by_retry": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "analyst_failed": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "pipeline_failure": {
+      "n": 0,
+      "of": 12,
+      "rate": 0.0
+    },
+    "statuses": {
+      "approved": 7,
+      "approved_after_retry": 5
+    },
+    "attempts": {
+      "1": 7,
+      "2": 5
+    },
+    "tokens": {
+      "analyst": {
+        "input_tokens": 382670,
+        "output_tokens": 46378,
+        "tool_calls": 74
+      },
+      "reviewer": {
+        "input_tokens": 290313,
+        "output_tokens": 14049
+      }
+    }
+  },
+  "earlier_hidden_runs": 6
+}
