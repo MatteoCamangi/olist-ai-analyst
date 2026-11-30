@@ -23,6 +23,9 @@ Configuration (ablations), from environment variables; unset or empty means the 
                     ANALYST_DOCS=none. The prompt gets RAW_SCOPE_LINE where the marts section would be, and the
                     lines between marts markers of agent/BRIEF.md are dropped (section 2 gets RAW_BRIEF_LINES).
     Marker lines never reach the prompt.
+    ANALYST_MEMORY_LIMIT  memory limit of the run_sql tool, such as 512MB or 2GiB (default 2GiB, at least 64MiB). Not
+                    part of the ablations: it changes no prompt, no tool text and no reported configuration. Set it
+                    lower where the app has little RAM (agent/sandbox.py explains what it does and does not cover).
 
 Exit codes: 0 answered (the envelope may still say cannot_answer), 1 failure (API error after retries, refusal,
 output limit hit (stop_reason max_tokens) or empty answer), 2 bad input, bad configuration or missing
@@ -33,7 +36,8 @@ streaming for a max_tokens this large. Adaptive thinking (the model default, not
 same max_tokens as the visible answer.
 
 The model sees only the system prompt built from ALLOWED_DOCS, the question with its answer_schema, and the results
-of its own run_sql calls (agent/sandbox.py).
+of its own run_sql calls (agent/sandbox.py). The API key is replaced by [redacted] in everything returned to the model
+and in every error printed or traced.
 
 Feedback: if ANALYST_FEEDBACK_FILE is set to a non-empty file, its text is appended to the user message (after the
 question and answer_schema). The system prompt is never changed; without it the request is exactly as before. An
@@ -74,6 +78,7 @@ KEY_ENV = "OLIST_AGENT_API_KEY"
 TRACE_ENV = "AGENT_TRACE_FILE"
 FEEDBACK_ENV = "ANALYST_FEEDBACK_FILE"  # optional text appended to the user message only (the pipeline's retry)
 MODEL_ENV, DOCS_ENV, BRIEF_ENV, SCOPE_ENV = "ANALYST_MODEL", "ANALYST_DOCS", "ANALYST_BRIEF", "ANALYST_SCOPE"
+MEMORY_ENV = "ANALYST_MEMORY_LIMIT"  # memory limit of run_sql; deliberately not part of read_config's four settings
 DOCS_MODES = ("full", "schema", "none")
 BRIEF_MODES = ("full", "minimal")
 SCOPE_MODES = tuple(sandbox_mod.SCOPES)  # marts, raw
@@ -191,6 +196,14 @@ def read_config(env):
     if scope == "raw" and docs != "none":
         raise ValueError(f"{SCOPE_ENV}=raw needs {DOCS_ENV}=none (the documents describe the marts), got {docs!r}")
     return {"model": model, "docs": docs, "brief": brief, "scope": scope}
+
+
+def read_memory_limit(env):
+    """The run_sql memory limit from the environment as DuckDB text (unset or empty: the default). Raises ValueError."""
+    try:
+        return sandbox_mod.parse_memory_limit(env.get(MEMORY_ENV) or sandbox_mod.DEFAULT_MEMORY_LIMIT)[0]
+    except ValueError as exc:
+        raise ValueError(f"{MEMORY_ENV}: {exc}") from None
 
 
 def brief_text(mode="full", docs="full", scope="marts"):
@@ -320,9 +333,10 @@ def _add_usage(usage, u):
 
 
 def run(payload, client, sandbox, usage, sleep=time.sleep, system=None, trace=None, model=MODEL,
-        tool=sandbox_mod.TOOL, feedback=None):
+        tool=sandbox_mod.TOOL, feedback=None, secrets=()):
     """Return the final response text. Updates usage in place, so it is complete even when this raises.
-    feedback, when given, is appended to the user message; the system prompt never changes."""
+    feedback, when given, is appended to the user message; the system prompt never changes. Every string in
+    secrets (the API key) is replaced by [redacted] in what the tool returns to the model."""
     trace = trace or NoTrace()
     system = system if system is not None else build_system_prompt()
     content = build_user_message(payload)
@@ -349,7 +363,7 @@ def run(payload, client, sandbox, usage, sleep=time.sleep, system=None, trace=No
                 trace.event("sql", turn=turn, tool_use_id=block.id, sql=sql)
                 if usage["tool_calls"] < MAX_TOOL_CALLS:
                     usage["tool_calls"] += 1
-                    out = sandbox.run_sql(sql)
+                    out = sandbox_mod.redact(sandbox.run_sql(sql), secrets)
                     result = {"type": "tool_result", "tool_use_id": block.id, "content": out,
                               "is_error": out.startswith("ERROR")}
                 else:
@@ -393,7 +407,7 @@ def main(stdin=None, stdout=None, stderr=None, env=None, client_factory=None, sa
     env = os.environ if env is None else env
     usage = {"input_tokens": 0, "output_tokens": 0, "tool_calls": 0}
     config = dict.fromkeys(("model", "docs", "brief", "scope"))  # all null until read
-    sandbox, trace = None, NoTrace()
+    sandbox, trace, secrets = None, NoTrace(), ()
     try:
         try:
             payload = json.loads(stdin.read())
@@ -407,10 +421,16 @@ def main(stdin=None, stdout=None, stderr=None, env=None, client_factory=None, sa
         except ValueError as exc:
             print(f"analyst: bad config: {exc}", file=stderr)
             return 2
+        try:
+            memory_limit = read_memory_limit(env)
+        except ValueError as exc:
+            print(f"analyst: bad config: {exc}", file=stderr)
+            return 2
         api_key = env.get(KEY_ENV)
         if not api_key:
             print(f"analyst: {KEY_ENV} is not set", file=stderr)
             return 2
+        secrets = (api_key,)
         feedback = None
         if env.get(FEEDBACK_ENV):
             try:
@@ -426,18 +446,24 @@ def main(stdin=None, stdout=None, stderr=None, env=None, client_factory=None, sa
                 return 2
         try:
             client = (client_factory or _default_client)(api_key)
-            sandbox = (sandbox_factory or sandbox_mod.Sandbox)(scope=config["scope"])
+            if sandbox_factory is None:
+                sandbox = sandbox_mod.Sandbox(scope=config["scope"], memory_limit=memory_limit, secrets=secrets)
+            else:
+                sandbox = sandbox_factory(scope=config["scope"])
             system = build_system_prompt(config["docs"], config["brief"], config["scope"])
             text = run(payload, client, sandbox, usage, sleep=sleep, system=system, trace=trace,
-                       model=config["model"], tool=sandbox_mod.tool_for(config["scope"]), feedback=feedback)
+                       model=config["model"], tool=sandbox_mod.tool_for(config["scope"]), feedback=feedback,
+                       secrets=secrets)
         except AgentError as exc:
-            print(f"analyst: {exc}", file=stderr)
-            trace.event("error", message=str(exc))
+            message = sandbox_mod.redact(str(exc), secrets)
+            print(f"analyst: {message}", file=stderr)
+            trace.event("error", message=message)
             return 1
         except Exception as exc:  # only database errors (e.g. a lock) show their text; others could echo request data
             detail = f": {sandbox_mod._one_line(exc)}" if isinstance(exc, sandbox_mod.duckdb.Error) else ""
-            print(f"analyst: failed: {type(exc).__name__}{detail}", file=stderr)
-            trace.event("error", message=f"failed: {type(exc).__name__}{detail}")
+            message = sandbox_mod.redact(f"failed: {type(exc).__name__}{detail}", secrets)
+            print(f"analyst: {message}", file=stderr)
+            trace.event("error", message=message)
             return 1
         print(text, file=stdout)
         return 0
