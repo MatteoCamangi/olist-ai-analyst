@@ -270,6 +270,10 @@ How to read them:
 **Hidden runs.** Run each pipeline configuration on the hidden split once, with the acceptance criteria committed
 before the run (as for the reviewer's brief v2). Iterate on dev only.
 
+Two of the three hidden pipeline summaries (`pipeline-hidden-raw-bare` and `pipeline-hidden-full`) record
+`git_dirty: true`. The working tree held only untracked run summaries, not code changes. All three ran at the same
+commit (07749e1).
+
 Dev shakedown (from the repo root, with the venv active):
 
 ```
