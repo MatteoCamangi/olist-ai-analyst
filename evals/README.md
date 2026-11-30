@@ -159,6 +159,12 @@ ANALYST_DOCS=none ANALYST_BRIEF=minimal python evals/run_eval.py --split dev --l
 ANALYST_SCOPE=raw ANALYST_DOCS=none python evals/run_eval.py --split dev --label raw --agent-cmd "python agent/analyst.py"
 ```
 
+**SQL tool limits.** The commit "Lock down the analyst's SQL tool" added a memory limit (`ANALYST_MEMORY_LIMIT`, default
+2GiB), a 20,000-character query cap, column and output caps, and a ban on `getenv`, `current_setting` and `getvariable`. It
+changes no prompt, tool text, 50-row cap or 30-second limit, and the 24 gold queries and the 30 committed dev SQL events
+gave the same output before and after (one gold query returns more than 50 rows in no fixed order, so it varies between
+runs either way), so scores stay comparable. Runs before that commit had no memory limit.
+
 **Hidden runs.** `--split hidden` and `--split all` are refused without `--confirm-hidden`. For these splits the
 console and the summary hold rates only: no question ids, outcomes or reasons, so failures cannot be tuned against.
 The one exception is the reason text of `format_error` entries (infrastructure failures such as output limits or

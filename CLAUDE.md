@@ -21,7 +21,8 @@ Build and evaluate AI analyst agents on the Olist e-commerce dataset (DuckDB + d
 - DuckDB allows one writer. On a lock error run `pkill -f ipykernel_launcher`.
 - Checks from the repo root: `python sql.py "<sql>"` or `python sql.py sql/validation/<file>.sql`.
 - Use `dbt build` (runs models and tests in order). Use `--select` for the models being changed.
-- Agents need `OLIST_AGENT_API_KEY` in the shell. Never print it or commit it.
+- Agents need `OLIST_AGENT_API_KEY` in the shell. Never print it or commit it. The analyst replaces it with `[redacted]` in everything it returns to the model or prints as an error.
+- The run_sql tool (agent/sandbox.py) assumes hostile SQL: read-only connection with files, network, extensions and settings locked; one SELECT or WITH of at most 20,000 characters; memory, time, column and output limits; no `getenv`, `current_setting` or `getvariable`; absolute paths scrubbed from errors. DuckDB's memory limit does not cover one huge value built by a single function such as `repeat()`, so a hosted app should also set a container memory limit.
 - Agent environment variables (unset or empty means the default; an invalid value exits 2 before any API call):
 
 | Variable | Values | Meaning |
@@ -30,6 +31,7 @@ Build and evaluate AI analyst agents on the Olist e-commerce dataset (DuckDB + d
 | `ANALYST_DOCS` | `full` (default), `schema`, `none` | documents in the analyst prompt |
 | `ANALYST_BRIEF` | `full` (default), `minimal` | `minimal` drops the rules section of BRIEF.md |
 | `ANALYST_SCOPE` | `marts` (default), `raw` | schema the sandbox reads; `raw` needs `ANALYST_DOCS=none` |
+| `ANALYST_MEMORY_LIMIT` | e.g. `512MB`, `2GiB` (default `2GiB`, minimum `64MiB`) | DuckDB memory limit of the run_sql tool; set it lower where the app has little RAM. Not an ablation: no prompt change, not in the USAGE line |
 | `ANALYST_FEEDBACK_FILE` | file path | text appended to the user message (the pipeline's retry feedback) |
 | `REVIEWER_MODEL` | `claude-*`, default claude-sonnet-5-5 | reviewer model |
 | `PIPELINE_MAX_RETRIES` | integer, default 1 | retries after revise or reject |
@@ -44,7 +46,7 @@ From the repo root with the venv active. Details and flags: evals/README.md and 
 - Reviewer eval (dev cases): `python evals/reviewer/run_reviewer_eval.py --label <label>`.
 - Pipeline eval (dev): `python evals/run_eval.py --split dev --label <label> --agent-cmd "python agent/pipeline.py"`.
 - Hidden runs: the same commands with `--split hidden ... --confirm-hidden`, only under the rules below.
-- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`.
+- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`.
 
 ## Rules that must not be broken
 - The default analyst prompt hash (sha256 5b29b55d...4e68; full value in agent/test_agent.py) must stay unchanged. A test checks it.
