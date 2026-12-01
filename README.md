@@ -66,3 +66,7 @@ python agent/test_agent.py && python agent/test_pipeline.py    # tests, no API c
 python evals/run_eval.py --split dev --label <label> --agent-cmd "python agent/pipeline.py"   # calls the API
 ```
 Agents read the key from the `OLIST_AGENT_API_KEY` environment variable. More commands and rules: CLAUDE.md.
+
+Live demo (needs the key): `streamlit run app/ask.py`. The default public mode shows saved examples from `demos/` and limits live questions.
+Owner mode, with no limits and a button to save examples: `DEMO_MODE=owner streamlit run app/ask.py`.
+Public mode allows `DEMO_DAILY_CAP` live questions a day for everyone (default 10).
