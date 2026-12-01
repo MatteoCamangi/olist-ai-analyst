@@ -77,6 +77,13 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
+# Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
+# delivered order was placed 2018-08-29; docs/metrics.md and docs/data_notes.md: no refund, return, cost or commission data.
+DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
+             "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
+             "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
+             "about margins or profitability can't be answered. Live questions are limited each day; the saved examples "
+             "are always available.")
 OWNER_WARNING = "Save only questions you wrote yourself; never copy a question from the eval files."
 INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
          "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
@@ -709,6 +716,7 @@ def main():
     shared_state = shared()
     st.title("Ask the AI analyst")
     st.write(INTRO)
+    st.caption(DATA_NOTE)
     st.info(NOTICE)
     if owner:
         st.warning(OWNER_WARNING)

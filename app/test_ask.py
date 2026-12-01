@@ -929,6 +929,21 @@ def test_screen_public_and_owner():
         assert "Estimated cost" in screen_text(at), "owner mode keeps the cost line"
 
 
+def test_data_note_in_both_modes():
+    for mode in (None, "owner"):
+        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            at = app_test().run()
+            assert not at.exception
+            captions = [str(c.value) for c in at.caption]
+            assert ask.DATA_NOTE in captions, mode
+            assert captions.index(ask.DATA_NOTE) == 0, "right under the intro sentence"
+    note = ask.DATA_NOTE
+    for wanted in ("About the data", "about 100,000 orders", "mostly 2017 and 2018", "September 2016", "October 2018",
+                   "August 2018", "no cost or profit data", "margins or profitability", "saved examples are always available"):
+        assert wanted in note, wanted
+    assert not re.search(r"\d+ (live )?questions|\$|R\$|price", note), "no daily number and no prices"
+
+
 def test_clicking_a_saved_example_needs_no_key_and_no_run():
     """The example is written to the real demos/ folder for the length of the test and removed afterwards."""
     example = ask.save_example(ask.example_from_view("Zzz test question about slow deliveries?", view_of("approved")))
