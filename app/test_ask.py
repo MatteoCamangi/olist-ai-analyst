@@ -1241,8 +1241,10 @@ def ui_run(mode, case="approved", charts=None, patch=""):
                        f"ask.PIPELINE = Path({str(fake_pipeline)!r})\n" + patch + "\nask.main()\n")
     from streamlit.testing.v1 import AppTest
     originals = (ask.render_view, ask.CHART_TYPES["bar"]["draw"])  # the wrapper's patch touches the shared module
+    import streamlit
+    streamlit.cache_resource.clear()  # the daily counter is shared by every screen of this process: start each test fresh
     try:
-        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=KEY):
+        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=KEY, DEMO_DAILY_CAP="1000"):
             at = AppTest.from_file(str(wrapper), default_timeout=60).run()
             at.text_area[0].input("Which state is slowest?").run()
             [b for b in at.button if b.label == "Ask live"][0].click().run()
@@ -1413,7 +1415,9 @@ def test_page_order_wide_layout_and_no_banner():
             assert ask.NOTICE not in [v for _, v in flat(right)] and ask.README_URL in ask.NOTICE_LINKED
             # the remaining-questions line sits beside the button, public mode only, with no mention of cost
             left_text = " ".join(str(v) for _, v in flat(left))
-            assert ("Live questions left in this session" in left_text) == (mode is None) and "cost" not in left_text.lower() and "$" not in left_text
+            assert ("2 of 2 live questions left" in left_text) == (mode is None) and "cost" not in left_text.lower() and "$" not in left_text
+            assert (ask.LIMITS_NOTE in left_text) == (mode is None), "the limits note is for visitors only"
+            assert "everyone" not in left_text and "today" not in left_text.lower(), "the daily remaining count is never shown"
             at.button[[b.label for b in at.button].index("Slowest state")].click().run()
             top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
             kinds = [t for t, _ in top]
@@ -1479,6 +1483,44 @@ def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped
         for text in list(questions) + [quirky, "Ask live"]:
             assert text not in ask.SAVED_QUESTION_CSS
         assert [b.key for b in at.button if b.key and b.key.startswith("example_")] and not any(b.key and b.key.startswith("example_") for b in at.button if b.label == "Ask live")
+
+
+def test_limits_note_counter_and_status_next_to_the_button():
+    assert ask.LIMITS_NOTE == (f"Live questions are limited: {ask.SESSION_LIMIT} per visit, plus a small daily total shared by all "
+                               "visitors. Saved questions are always free and unlimited.")
+    assert str(ask.DEFAULT_DAILY_CAP) not in ask.LIMITS_NOTE and "daily total" in ask.LIMITS_NOTE
+    with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
+        owner = ui_run("owner", "approved", None)
+        assert ask.LIMITS_NOTE not in screen_text(owner) and "live questions left" not in screen_text(owner), "owner mode: no limits note"
+        public = ui_run(None, "approved", None)
+        assert ask.LIMITS_NOTE in [c.value for c in public.caption]
+        assert "1 of 2 live questions left" in [c.value for c in public.caption], "the counter already shows the question just used"
+        # the progress status sits in the left column, under the Ask live button and above the limits note and the disclaimer
+        left = [e for e in public.main.children.values() if e.type == "flex_container"][0].children[0]
+        inside = flat(left)
+        kinds = [t for t, _ in inside]
+        order = [(t, str(v)) for t, v in inside]
+        assert "status" in kinds, "the status block is in the left column"
+        ask_at = order.index(("button", "Ask live"))
+        status_at = kinds.index("status")
+        limits_at = [v for _, v in order].index(ask.LIMITS_NOTE)
+        notice_at = [v for _, v in order].index(ask.NOTICE_LINKED)
+        assert ask_at < status_at < limits_at < notice_at
+        assert [s_.label for s_ in public.status] == ["Done"] if hasattr(public, "status") else True
+        assert "everyone" not in screen_text(public) and "today" not in screen_text(public).lower()
+        # the counter goes down with each live question; at zero a visitor gets the existing session message
+        with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=KEY):
+            public.text_area[0].input("Second question?").run()
+            ask_button(public).click().run()
+            assert "0 of 2 live questions left" in [c.value for c in public.caption] and not public.exception
+            public.text_area[0].input("Third question?").run()
+            ask_button(public).click().run()
+            assert ask.MSG_SESSION in [w.value for w in public.warning]
+            assert "0 of 2 live questions left" in [c.value for c in public.caption]
+    # when the daily cap is reached the existing message stays, and the total is not named in the page
+    with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
+        out = live(run=runner(), daily=ask.DailyCap(0))
+        assert out["kind"] == "refused" and out["message"] == ask.MSG_DAILY
 
 
 def test_ai_caption_notice_and_owner_save_label_and_tooltip():
@@ -1639,8 +1681,8 @@ def test_data_note_in_both_modes():
     assert ask.DATA_NOTE == ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
                              "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
                              "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
-                             "about margins or profitability can't be answered. Live questions are limited each day; the saved questions "
-                             "are always available.")
+                             "about margins or profitability can't be answered.")
+    assert "limited each day" not in ask.DATA_NOTE, "the daily-limit sentence lives in the limits note now"
     assert not re.search(r"\d+ (live )?questions|\$|R\$|price", ask.DATA_NOTE), "no daily number and no prices"
 
 

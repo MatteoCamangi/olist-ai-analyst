@@ -127,6 +127,10 @@ SAVED_QUESTION_CSS = """<style>
   overflow: visible !important; text-overflow: clip !important; text-align: left; overflow-wrap: anywhere; }
 [class*="st-key-example_"] button p { margin: 0; }
 </style>"""
+# Built from SESSION_LIMIT, so the note never disagrees with the limit. The daily total is not named, and its remaining
+# count is never shown.
+LIMITS_NOTE = (f"Live questions are limited: {SESSION_LIMIT} per visit, plus a small daily total shared by all visitors. "
+               "Saved questions are always free and unlimited.")
 AI_CAPTION = "AI-generated, can be wrong"
 LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
@@ -134,8 +138,7 @@ LABEL_CHARS = 40  # longest label the owner can type; a saved question without a
 DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
              "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
              "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
-             "about margins or profitability can't be answered. Live questions are limited each day; the saved questions "
-             "are always available.")
+             "about margins or profitability can't be answered.")
 OWNER_WARNING = "Save only questions you wrote yourself; never copy a question from the eval files."
 INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
          "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
@@ -968,9 +971,10 @@ def main():
                                 max_chars=OWNER_MAX_QUESTION_CHARS if owner else MAX_QUESTION_CHARS)
         ask_col, left_col = st.columns([1, 3], vertical_alignment="center")
         asked = ask_col.button("Ask live", type="primary")
+        counter = left_col.empty()  # filled after the run below, so it already shows the question just used
+        status_slot = st.container()  # the progress box of a live run appears here, right under the button
         if not owner:
-            left_col.caption(f"Live questions left in this session: {max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))}. "
-                             f"Left today for everyone: {shared_state['daily'].remaining()}.")
+            st.caption(LIMITS_NOTE)
         st.caption(NOTICE_LINKED)
     with right:
         if examples:
@@ -985,7 +989,7 @@ def main():
                     st.session_state.pop("failure", None)
 
     if asked:
-        on_progress, finish = progress_display(st)
+        on_progress, finish = progress_display(status_slot)
         outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
                              shared_state["lock"], on_progress=on_progress)
         finish(outcome["kind"] == "ok")
@@ -996,6 +1000,8 @@ def main():
         else:
             st.session_state["message"] = outcome["message"]
 
+    if not owner:
+        counter.caption(f"{max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))} of {SESSION_LIMIT} live questions left")
     if st.session_state.get("message"):
         st.warning(st.session_state["message"])
     if owner and st.session_state.get("failure"):
