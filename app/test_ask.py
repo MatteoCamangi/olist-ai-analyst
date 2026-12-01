@@ -1511,6 +1511,28 @@ def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped
         assert [b.key for b in at.button if b.key and b.key.startswith("example_")] and not any(b.key and b.key.startswith("example_") for b in at.button if b.label == "Ask live")
 
 
+def test_data_disclaimer_footer_in_both_modes():
+    assert ask.FOOTER == ("Demo project on public data: the [Olist Brazilian E-Commerce dataset]"
+                          "(https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Kaggle, CC BY-NC-SA 4.0). "
+                          "Not affiliated with or endorsed by Olist. For non-commercial use.")
+    assert ask.DATASET_URL == "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
+    for mode in (None, "owner"):
+        with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            write_examples(tmp)
+            at = wrapped_main().run()
+            assert not at.exception and [c.value for c in at.caption].count(ask.FOOTER) == 1, mode
+            flat_page = flat(at.main)
+            assert flat_page[-1] == ("caption", ask.FOOTER), "the very last element, muted caption, static text"
+            # below an answer too (a saved answer, then a live one in the same page)
+            at.button[[b.label for b in at.button].index("Slowest state")].click().run()
+            assert not at.exception and flat(at.main)[-1] == ("caption", ask.FOOTER)
+            assert any("21.41%" in str(v) for _, v in flat(at.main)[:-1]), "the answer is above the footer"
+        owner_live = ui_run(mode, "approved", [good_chart("bar")])
+        assert flat(owner_live.main)[-1] == ("caption", ask.FOOTER), "below a live answer, and below the owner's save controls"
+        if mode == "owner":
+            assert [i for i, (t, v) in enumerate(flat(owner_live.main)) if v == "Save as example"][0] < len(flat(owner_live.main)) - 1
+
+
 def test_repo_link_next_to_the_title_in_both_modes():
     assert ask.REPO_URL == "https://github.com/MatteoCamangi/olist-ai-analyst" and ask.README_URL == ask.REPO_URL + "#readme"
     assert (HERE / "ask.py").read_text().count("github.com/") == 1, "the address is written once"

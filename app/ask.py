@@ -137,6 +137,9 @@ SAVED_QUESTION_CSS = """<style>
 # count is never shown.
 LIMITS_NOTE = (f"Live questions are limited: {SESSION_LIMIT} per visit, plus a small daily total shared by all visitors. "
                "Saved questions are always free and unlimited.")
+DATASET_URL = "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
+FOOTER = (f"Demo project on public data: the [Olist Brazilian E-Commerce dataset]({DATASET_URL}) (Kaggle, CC BY-NC-SA 4.0). "
+          "Not affiliated with or endorsed by Olist. For non-commercial use.")
 AI_CAPTION = "AI-generated, can be wrong"
 LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
@@ -1043,6 +1046,8 @@ def main():
                     st.warning("This question is already saved.")
                 except (OSError, ValueError):
                     st.warning("Could not save the example.")
+
+    st.caption(FOOTER)  # the very last thing on the page, in both modes, below any answer
 
 
 if __name__ == "__main__":
