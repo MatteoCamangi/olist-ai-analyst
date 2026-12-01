@@ -49,12 +49,36 @@ CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMR
 # The analyst and the reviewer need an answer_schema for every question; a free-text question has none, so it gets this.
 # The descriptions below are instructions to the model (the app's own text; the eval path never uses this schema).
 # The money rule is about text fields only: chart values stay plain numbers.
+MAX_CHARTS = 3
 MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands separators; no decimals for totals above '
               'R$ 10,000; two decimals for averages and unit prices). Percentages have one decimal. Never write a money '
               'amount without the currency.')
 PLAIN_NAMES = ('Write category names in plain words (health and beauty), not raw database names (health_beauty), '
                'in the headline and the details.')
 DATASET_RULE = ('Say "the dataset", never "marts" or a table or schema name, in explanations and when you cannot answer.')
+CHART = {  # one item of answer.charts (answer.chart_data, one chart with the same fields, is still read for saved examples)
+    "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
+                   "and comparisons of 3 or more groups. line: trends over time, oldest first (one line per "
+                   "series if there are several). pie: non-negative parts of one whole. grouped_bar and "
+                   "stacked_bar: comparing groups across a second dimension (every point needs a series). "
+                   "scatter: the relationship between two measures (points are {x, y, label}). When the user "
+                   "does not name a type, pick the one that best fits the data. Fill charts whenever the user asks "
+                   "for a chart or graph, and on your own when one of these fits the answer; otherwise set charts "
+                   "to null. Draw one chart per thing the user asks for (up to 3), each one a separate chart in the "
+                   "charts list; if more than 3 are asked, draw the 3 most important and say in details which were "
+                   "left out. Every value must come from your own query results."),
+    "title": "string",
+    "unit": 'string: what the values (the y axis) measure, for example "R$", "%" or "orders"',
+    "ordered": ("boolean: set ordered true when the labels have a natural order (day ranges, months, age "
+                "buckets), false for unordered categories such as states or product categories"),
+    "note": ("string, optional: when your details say that a partial or excluded period was left out, say so "
+             "here in a few words, for example 'August 2018 left out: partial month'. Otherwise leave it out."),
+    "x_unit": "string, scatter only: what x measures",
+    "points": ("list of point, each {label (string), value (number: plain, no currency symbol or thousands "
+               "separator), series (string, optional: only for line, grouped_bar and stacked_bar, at most 6 "
+               "series)}; for scatter each {x (number), y (number), label (string, optional)}. At most 60 "
+               "categories (300 scatter points), in the order to be drawn."),
+}
 ANSWER_SCHEMA = {
     "status": "answered | cannot_answer",
     "answer": {
@@ -67,27 +91,7 @@ ANSWER_SCHEMA = {
                     "IDs. If the chart type you used differs from what the user asked for, say which type you used. "
                     + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
         "metric_definition": "string. " + MONEY_RULE + " " + DATASET_RULE,
-        "chart_data": {
-            "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
-                           "and comparisons of 3 or more groups. line: trends over time, oldest first (one line per "
-                           "series if there are several). pie: non-negative parts of one whole. grouped_bar and "
-                           "stacked_bar: comparing groups across a second dimension (every point needs a series). "
-                           "scatter: the relationship between two measures (points are {x, y, label}). When the user "
-                           "does not name a type, pick the one that best fits the data. Fill chart_data whenever the "
-                           "user asks for a chart or graph, and on your own when one of these fits the answer; "
-                           "otherwise set chart_data to null. Every value must come from your own query results."),
-            "title": "string",
-            "unit": 'string: what the values (the y axis) measure, for example "R$", "%" or "orders"',
-            "ordered": ("boolean: set ordered true when the labels have a natural order (day ranges, months, age "
-                        "buckets), false for unordered categories such as states or product categories"),
-            "note": ("string, optional: when your details say that a partial or excluded period was left out, say so "
-                     "here in a few words, for example 'August 2018 left out: partial month'. Otherwise leave it out."),
-            "x_unit": "string, scatter only: what x measures",
-            "points": ("list of point, each {label (string), value (number: plain, no currency symbol or thousands "
-                       "separator), series (string, optional: only for line, grouped_bar and stacked_bar, at most 6 "
-                       "series)}; for scatter each {x (number), y (number), label (string, optional)}. At most 60 "
-                       "categories (300 scatter points), in the order to be drawn."),
-        },
+        "charts": [CHART],
     },
 }
 CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field descriptions do not name a currency; "
@@ -465,8 +469,10 @@ def build_view(side, trace, secrets=()):
     prose, envelope = split_response(side.get("shipped_response"))
     answer = envelope.get("answer") if isinstance(envelope.get("answer"), dict) else {}
     cannot = envelope.get("status") == "cannot_answer"
-    raw_chart = answer.get("chart_data")
-    chart, chart_error = validate_chart(raw_chart, secrets) if raw_chart is not None else (None, None)
+    raw = answer.get("charts") if isinstance(answer.get("charts"), list) else \
+        ([answer["chart_data"]] if answer.get("chart_data") is not None else [])  # chart_data: the older single chart
+    charts = [dict(zip(("chart", "error"), validate_chart(r, secrets))) for r in raw[:MAX_CHARTS]]
+    chart, chart_error = (charts[0]["chart"], charts[0]["error"]) if charts else (None, None)
 
     results = {(e.get("attempt"), e.get("tool_use_id")): e for e in trace if e.get("event") == "tool_result"}
     sql = []
@@ -502,7 +508,7 @@ def build_view(side, trace, secrets=()):
     total_in, total_out = tokens["analyst_in"] + tokens["reviewer_in"], tokens["analyst_out"] + tokens["reviewer_out"]
     return {
         "status": status, "badge": list(FAILED_BADGE) if status == "analyst_failed" else None,
-        "chart": chart, "chart_error": chart_error,
+        "charts": charts, "chart": chart, "chart_error": chart_error,
         "prose": c(prose), "headline": c(answer.get("headline"), 600), "details": strings(answer.get("details")),
         "metric_definition": c(answer.get("metric_definition"), 800), "assumptions": strings(envelope.get("assumptions")),
         "cannot_answer": cannot, "reason": c(envelope.get("reason"), 800) if cannot else "",
@@ -707,6 +713,11 @@ def _valid_view(view):
         return False
     if view.get("chart_error") is not None and not isinstance(view["chart_error"], str):
         return False
+    charts = view.get("charts", [])
+    if not (isinstance(charts, list) and len(charts) <= MAX_CHARTS and all(
+            isinstance(c, dict) and (c.get("chart") is None or _chart_ok(c["chart"]))
+            and (c.get("error") is None or isinstance(c["error"], str)) for c in charts)):
+        return False
     tokens = view.get("tokens")
     return isinstance(tokens, dict) and isinstance(view.get("cost_usd"), (int, float))
 
@@ -780,7 +791,10 @@ def render_view(view, st, owner=False):
             st.text(view["reason"])
         elif view["headline"]:
             st.subheader(md_plain(view["headline"]))
-        draw_chart(view.get("chart"), st, view.get("chart_error"), owner)
+        charts = view["charts"] if "charts" in view else \
+            [{"chart": view.get("chart"), "error": view.get("chart_error")}]  # a saved example from before "charts"
+        for i, c in enumerate(charts[:MAX_CHARTS]):
+            draw_chart(c["chart"], st, (f"chart {i + 1}: " if len(charts) > 1 else "") + c["error"] if c.get("error") else None, owner)
         if view["details"]:
             with st.expander("Details"):
                 st.text("\n".join(f"- {d}" for d in view["details"]))

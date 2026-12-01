@@ -401,6 +401,19 @@ def valid_fixtures():
             "grouped_bar": series_chart("grouped_bar"), "stacked_bar": series_chart("stacked_bar"), "scatter": scatter_chart()}
 
 
+def with_charts(charts, case="approved"):
+    side, trace = copy.deepcopy(CASES[case]["side"]), CASES[case]["trace"]
+    head, block = side["shipped_response"].rsplit("```json", 1)
+    envelope = json.loads(block.rsplit("```", 1)[0])
+    envelope["answer"]["charts"] = charts
+    side["shipped_response"] = head + "```json\n" + json.dumps(envelope) + "\n```"
+    return ask.build_view(side, trace)
+
+
+def specs_of(rec):
+    return [c[1][0].to_dict() for c in rec.calls if c[0] == "altair_chart"]
+
+
 def spec_of(rec):
     """(vega-lite spec, rows) of the one altair_chart call in a Recorder."""
     charts = [c for c in rec.calls if c[0] == "altair_chart"]
@@ -477,9 +490,13 @@ def test_money_rule_is_in_the_generic_schema_only():
         assert 'R$ 1,234,567' in answer[field] and "Never write a money amount without the currency" in answer[field]
     assert "one decimal" in answer["headline"] and "two decimals for averages and unit prices" in answer["headline"]
     assert "R$ 10,000" in answer["headline"]
-    chart = answer["chart_data"]
+    assert "chart_data" not in answer and isinstance(answer["charts"], list) and len(answer["charts"]) == 1
+    chart = answer["charts"][0]
     assert set(chart) == {"chart_type", "title", "unit", "x_unit", "ordered", "note", "points"}
     assert "set ordered true when the labels have a natural order" in chart["ordered"] and "left out" in chart["note"]
+    for wanted in ("one chart per thing the user asks for (up to 3)", "each one a separate chart", "if more than 3 are asked",
+                   "3 most important", "say in details which were left out"):
+        assert wanted in chart["chart_type"], wanted
     for field in ("headline", "details"):
         assert "plain words (health and beauty), not raw database names" in answer[field], field
     for kind in ("bar", "line", "pie", "grouped_bar", "stacked_bar", "scatter"):
@@ -650,6 +667,90 @@ def test_line_scatter_and_multi_series_charts():
     enc = spec["encoding"]
     assert spec["mark"]["type"] == "circle" and enc["x"]["type"] == "quantitative" and enc["y"]["type"] == "quantitative"
     assert enc["y"]["axis"]["title"] == "days" and enc["x"]["axis"]["title"] == "R$" and len(rows) == 5
+
+
+def test_up_to_three_charts_in_order_each_with_title_and_note():
+    a = {**good_chart("bar"), "title": "First", "note": "Note one"}
+    b = {**good_chart("line", n=4), "title": "Second"}
+    c = {**series_chart("grouped_bar"), "title": "Third", "note": "Note three"}
+    for charts in ([a, b], [a, b, c]):
+        view = with_charts(charts)
+        assert [x["chart"]["title"] for x in view["charts"]] == [x["title"] for x in charts]
+        rec = Recorder()
+        ask.render_view(view, rec)
+        specs = specs_of(rec)
+        assert [sp["mark"]["type"] for sp in specs] == [{"bar": "bar", "line": "line", "grouped_bar": "bar"}[x["chart_type"]] for x in charts]
+        names = [(c_[0], c_[1][0] if c_[1] and isinstance(c_[1][0], str) else None) for c_ in rec.calls]
+        texts = [n[1] for n in names if n[0] == "text" and n[1] in ("First", "Second", "Third")]
+        assert texts == [x["title"] for x in charts], "titles in order"
+        shown = [c_[0] + ":" + (c_[1][0] if isinstance(c_[1][0], str) else "") for c_ in rec.calls if c_[0] in ("altair_chart", "text", "caption")]
+        assert shown.index("text:First") < shown.index("caption:Note one") < shown.index("text:Second")
+        assert rec.strings(("caption",)).count(ask.CHART_NOTE) == len(charts)
+        if len(charts) == 3:
+            assert shown.index("text:Second") < shown.index("text:Third") < shown.index("caption:Note three")
+    four = with_charts([a, b, c, good_chart("pie")])
+    assert len(four["charts"]) == 3, "at most 3 are kept"
+    rec = Recorder()
+    ask.render_view(four, rec)
+    assert len(specs_of(rec)) == 3
+    names = [c_[0] for c_ in rec.calls]
+    assert names.index("subheader") < names.index("altair_chart") < names.index("expander")
+
+
+def test_an_invalid_chart_is_skipped_without_hiding_the_others():
+    good1, good2 = {**good_chart("bar"), "title": "Good one"}, {**good_chart("line"), "title": "Good two"}
+    bad = {**good_chart("pie"), "title": "Broken", "points": [{"label": "a", "value": -1}, {"label": "b", "value": 2}]}
+    view = with_charts([good1, bad, good2])
+    assert [bool(x["chart"]) for x in view["charts"]] == [True, False, True] and view["charts"][1]["error"]
+    for owner in (False, True):
+        rec = Recorder()
+        ask.render_view(view, rec, owner=owner)
+        assert len(specs_of(rec)) == 2, owner
+        captions = " ".join(rec.strings(("caption",)))
+        assert ("No chart drawn: chart 2: " in captions) == owner, "only the owner is told which one was skipped"
+        assert "Broken" not in " ".join(rec.strings(("text",)))
+    assert [bool(x["chart"]) for x in with_charts([bad, "junk", 5])["charts"]] == [False, False, False]
+    rec = Recorder()
+    ask.render_view(with_charts([bad]), rec, owner=True)
+    assert "No chart drawn: values must not be negative" in " ".join(rec.strings(("caption",))), "one chart: no number prefix"
+
+
+def test_old_single_chart_data_and_old_saved_examples_still_work():
+    old = with_chart({**good_chart("bar"), "title": "Old style"})
+    assert [x["chart"]["title"] for x in old["charts"]] == ["Old style"] and old["chart"]["title"] == "Old style"
+    rec = Recorder()
+    ask.render_view(old, rec)
+    assert len(specs_of(rec)) == 1 and "Old style" in rec.strings(("text",))
+    # charts wins when both are present
+    both = copy.deepcopy(CASES["approved"]["side"])
+    head, block = both["shipped_response"].rsplit("```json", 1)
+    env = json.loads(block.rsplit("```", 1)[0])
+    env["answer"]["chart_data"], env["answer"]["charts"] = {**good_chart("bar"), "title": "single"}, [{**good_chart("line"), "title": "list"}]
+    both["shipped_response"] = head + "```json\n" + json.dumps(env) + "\n```"
+    assert [x["chart"]["title"] for x in ask.build_view(both, CASES["approved"]["trace"])["charts"]] == ["list"]
+    # a saved example in the old format (no "charts", no "chart_error" keys at all) is listed and renders
+    legacy = {k: v for k, v in old.items() if k not in ("charts", "chart_error")}
+    assert "charts" not in legacy
+    saved = ask.example_from_view("Old question?", legacy)
+    with tempfile.TemporaryDirectory() as tmp:
+        ask.save_example(saved, tmp)
+        loaded = ask.load_examples(tmp)
+    assert len(loaded) == 1
+    rec = Recorder()
+    ask.render_view(loaded[0]["view"], rec)
+    assert len(specs_of(rec)) == 1 and "Old style" in rec.strings(("text",))
+    no_chart = {k: v for k, v in view_of("approved").items() if k not in ("charts", "chart", "chart_error")}
+    rec = Recorder()
+    ask.render_view(no_chart, rec)
+    assert not specs_of(rec) and not [c_ for c_ in rec.calls if c_[0] == "error"]
+    # a saved example in the new format round-trips; one with 4 charts or a bad chart is not listed
+    new = ask.example_from_view("New question?", with_charts([good_chart("bar"), good_chart("pie")]))
+    broken = ask.example_from_view("Broken question?", {**with_charts([good_chart("bar")]), "charts": [{"chart": {"chart_type": "bar", "points": []}, "error": None}]})
+    too_many = ask.example_from_view("Too many?", {**with_charts([good_chart("bar")]), "charts": [{"chart": None, "error": None}] * 4})
+    with tempfile.TemporaryDirectory() as tmp:
+        for ex in (new, broken, too_many):
+            ask.save_example(ex, tmp)
+        assert [e["question"] for e in ask.load_examples(tmp)] == ["New question?"]
 
 
 def test_each_type_draws_one_chart_and_malformed_draws_none():
