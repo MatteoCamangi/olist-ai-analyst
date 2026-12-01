@@ -53,6 +53,7 @@ From the repo root with the venv active. Details and flags: evals/README.md and 
 - Demo database (marts only, for hosting): `python scripts/export_demo_db.py` writes `demo/warehouse.duckdb` (`--overwrite` to replace it); rerun it after every `dbt build`.
 - Live demo: `streamlit run app/ask.py` (`DEMO_MODE=owner` for owner mode; live questions cost about $0.15 each).
 - Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python app/test_ask.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`, `python scripts/test_export_demo_db.py`.
+- The raw-scope tests in `agent/test_sandbox_lockdown.py` (6) and `agent/test_agent.py` (5) need the full `warehouse.duckdb`; against `demo/warehouse.duckdb` (marts only, `OLIST_DB_PATH`) those 11 tests fail by design.
 
 ## Rules that must not be broken
 - The default analyst prompt hash (sha256 5b29b55d...4e68; full value in agent/test_agent.py) must stay unchanged. A test checks it.
