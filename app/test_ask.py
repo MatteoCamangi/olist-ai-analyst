@@ -1511,6 +1511,25 @@ def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped
         assert [b.key for b in at.button if b.key and b.key.startswith("example_")] and not any(b.key and b.key.startswith("example_") for b in at.button if b.label == "Ask live")
 
 
+def test_repo_link_in_both_modes():
+    assert ask.REPO_URL == "https://github.com/MatteoCamangi/olist-ai-analyst" and ask.README_URL == ask.REPO_URL + "#readme"
+    assert (HERE / "ask.py").read_text().count("github.com/") == 1, "the address is written once"
+    assert ask.SOURCE_LINE == f"Source code, evaluation results and how it was built: [GitHub repo]({ask.REPO_URL})"
+    for mode in (None, "owner"):
+        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            at = app_test().run()
+            assert not at.exception
+            captions = [str(c.value) for c in at.caption]
+            assert ask.SOURCE_LINE in captions and "[GitHub repo](https://github.com/MatteoCamangi/olist-ai-analyst)" in ask.SOURCE_LINE
+            assert f"[README]({ask.REPO_URL}#readme)" in "\n".join(captions), "the disclaimer links to REPO_URL + #readme"
+            kinds = [t for t, _ in flat(at.main)]
+            texts = [str(v) for _, v in flat(at.main)]
+            assert texts.index(ask.INTRO) + 1 == texts.index(ask.SOURCE_LINE) and texts.index(ask.SOURCE_LINE) + 1 == texts.index(ask.DATA_NOTE), \
+                "one line, under the intro and before the data note"
+            assert ask.SOURCE_LINE.count("\n") == 0 and len(re.sub(r"\(.*?\)|[\[\]]", "", ask.SOURCE_LINE)) < 100, "one short visible line"
+            assert texts.index(ask.SOURCE_LINE) < texts.index("Ask live")
+
+
 def test_limits_note_counter_and_status_next_to_the_button():
     assert ask.LIMITS_NOTE == (f"Live questions are limited: {ask.SESSION_LIMIT} per visit, plus a small daily total shared by all "
                                "visitors. Saved questions are always free and unlimited.")

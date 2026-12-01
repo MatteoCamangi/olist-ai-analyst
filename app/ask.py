@@ -116,7 +116,9 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
-README_URL = "https://github.com/MatteoCamangi/olist-ai-analyst#readme"
+REPO_URL = "https://github.com/MatteoCamangi/olist-ai-analyst"  # the one place the repository address is written
+README_URL = REPO_URL + "#readme"
+SOURCE_LINE = f"Source code, evaluation results and how it was built: [GitHub repo]({REPO_URL})"
 # Static CSS (no visitor or model text in it). Streamlit buttons are one line with an ellipsis; the saved-question buttons
 # (keys example_0, example_1, ... give them the class st-key-example_N) wrap their text and grow in height. Ask live and
 # every other button are untouched.
@@ -969,6 +971,7 @@ def main():
     shared_state = shared()
     st.title("Ask the AI analyst")
     st.write(INTRO)
+    st.caption(SOURCE_LINE)
     st.caption(DATA_NOTE)
 
     examples = load_examples()
