@@ -72,3 +72,9 @@ The answer comes first (headline, an optional bar or line chart drawn from the a
 Owner mode, with no limits and a button to save examples: `DEMO_MODE=owner streamlit run app/ask.py`.
 Public mode allows `DEMO_DAILY_CAP` live questions a day for everyone (default 10).
 A hosted copy sets `OLIST_DB_PATH=demo/warehouse.duckdb`, a marts-only database (about 30 MB) made by `python scripts/export_demo_db.py`; rerun it after every `dbt build`.
+
+Data: the [Brazilian E-Commerce Public Dataset by Olist](https://www.kaggle.com/datasets/olistbr/brazilian-e-commerce),
+licensed under [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/).
+`demo/warehouse.duckdb` is a transformed copy (modelled with dbt, marts only) and is shared
+under the same licence, for non-commercial use. This project is not affiliated with or
+endorsed by Olist.
