@@ -258,7 +258,7 @@ def test_owner_mode_has_no_limits():
 def test_timeout_is_friendly_and_the_child_is_stopped():
     started = time.time()
     out = ask.run_pipeline("q", ENV, cmd=fake("sleep", sleep=60), timeout=1)
-    assert out == {"ok": False, "message": ask.MSG_TIMEOUT} and time.time() - started < 15
+    assert not out["ok"] and out["message"] == ask.MSG_TIMEOUT and out["failure"]["type"] == "timeout" and time.time() - started < 15
 
 
 def test_failures_are_friendly_and_never_show_child_output():
@@ -334,7 +334,7 @@ def test_app_never_touches_gold_answers_or_hidden_files():
     imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)} | \
                {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert imported <= {"datetime", "hashlib", "json", "os", "re", "signal", "subprocess", "sys", "tempfile", "threading",
-                        "pathlib", "streamlit", "time", "pandas"}, imported
+                        "pathlib", "streamlit", "time", "pandas", "logging"}, imported
 
 
 def test_key_never_appears_in_anything_shown_or_saved():
@@ -641,6 +641,146 @@ def test_primary_button_and_theme_contrast():
     ratio = (1.05) / (lum(color) + .05)
     assert ratio >= 4.5, ratio  # white text on the accent colour
     assert cfg["theme"].get("base") == "light" and cfg["client"]["showErrorDetails"] is False
+
+
+# -- failure details (owner mode) -------------------------------------------------------------------------------
+
+FAKE_FAIL = r"""
+import json, os, sys, time
+how = sys.argv[1]
+payload = json.loads(sys.stdin.read())
+key = os.environ.get("OLIST_AGENT_API_KEY", "")
+side_path = os.environ["PIPELINE_RESULT_FILE"]
+for i in range(30):
+    print(f"line {i}", file=sys.stderr)
+print(f"opened /workspaces/olist-ai-analyst/warehouse.duckdb for: {payload['question']} with key {key}", file=sys.stderr)
+print("see https://example.com/docs/page and /home/user/.cache/x.log", file=sys.stderr)
+if how == "nonzero":
+    sys.exit(3)
+if how == "missing":
+    sys.exit(0)
+if how == "unreadable":
+    open(side_path, "w").write("{not json")
+    sys.exit(0)
+if how == "analyst_failed":
+    json.dump({"status": "analyst_failed", "error": f"analyst crashed at /tmp/x/y.py with {key}", "attempts": [{"attempt": 1, "analyst_exit": 2}]}, open(side_path, "w"))
+    sys.exit(1)
+if how == "timeout":
+    time.sleep(30)
+"""
+FAIL_PATH = Path(_TMP.name) / "fake_fail.py"
+FAIL_PATH.write_text(FAKE_FAIL)
+QUESTION = "Which state has the slowest deliveries right now?"
+
+
+def failing(how, timeout=ask.TIMEOUT_SECONDS):
+    return lambda question, env: ask.run_pipeline(question, env, cmd=[sys.executable, str(FAIL_PATH), how], timeout=timeout)
+
+
+def fail_outcome(how, mode="owner", timeout=ask.TIMEOUT_SECONDS):
+    return live(QUESTION, mode=mode, run=failing(how, timeout))
+
+
+def raising(question, env):
+    raise RuntimeError(f"bug while handling {question} with {KEY} in /srv/app/secret.py")
+
+
+def test_failure_details_for_each_kind_of_failure():
+    cases = {"nonzero": ("nonzero_exit", 3, None), "missing": ("missing_result_file", 0, None),
+             "unreadable": ("unreadable_result_file", 0, None), "analyst_failed": ("analyst_failed", 1, "analyst_failed"),
+             "timeout": ("timeout", None, None)}
+    for how, (kind, code, status) in cases.items():
+        out = fail_outcome(how, timeout=1 if how == "timeout" else ask.TIMEOUT_SECONDS)
+        f = out["failure"]
+        assert f["type"] == kind and f["status"] == status, (how, f)
+        if how == "timeout":
+            assert isinstance(f["exit_code"], int) and "stopped after 1 seconds" in f["error"]
+        else:
+            assert f["exit_code"] == code, (how, f)
+        assert out["kind"] == ("ok" if how == "analyst_failed" else "error")
+        text = ask.failure_text(f)
+        assert f"Failure type: {kind}" in text and len(f["stderr_tail"]) == ask.STDERR_LINES
+        assert f["stderr_tail"][-1].startswith("see https://example.com/docs/page")
+        assert "line 12" in text and "line 11" not in text, "only the last 20 lines"
+        assert KEY not in text and "sk-ant" not in text and "/workspaces" not in text and "/home/user" not in text
+        assert "/tmp/x" not in text and QUESTION not in text and "[question]" in text and "<path>" in text
+        assert "https://example.com/docs/page" in text, "urls are not paths"
+    assert fail_outcome("analyst_failed")["failure"]["analyst_exits"] == [2]
+    assert "[redacted]" in fail_outcome("analyst_failed")["failure"]["error"]
+
+    out = live(QUESTION, mode="owner", run=raising)
+    f = out["failure"]
+    assert out["kind"] == "error" and f["type"] == "app_exception" and "RuntimeError" in f["error"]
+    assert KEY not in ask.failure_text(f) and QUESTION not in ask.failure_text(f) and "/srv/app" not in ask.failure_text(f)
+    assert live(QUESTION, mode="owner", run=lambda q, e: {"ok": False})["failure"]["type"] == "app_exception"
+    assert "failure" not in live(QUESTION, mode="owner", run=runner())
+
+
+def test_public_mode_gets_no_failure_details():
+    for how in ("nonzero", "missing", "unreadable", "analyst_failed", "timeout"):
+        out = fail_outcome(how, mode="public", timeout=1 if how == "timeout" else ask.TIMEOUT_SECONDS)
+        assert "failure" not in out, how
+        blob = json.dumps(out, default=str)
+        assert "line 29" not in blob and "stderr" not in blob.lower() and KEY not in blob
+    assert "failure" not in live(QUESTION, mode="public", run=raising)
+    assert live(QUESTION, mode="public", run=raising)["message"] == ask.MSG_FAILED
+
+
+def test_failures_are_logged_scrubbed_in_both_modes():
+    for mode in ("public", "owner"):
+        with CaptureLog() as logged:
+            fail_outcome("nonzero", mode=mode)
+            live(QUESTION, mode=mode, run=raising)
+        text = "\n".join(logged)
+        assert text.count("live run failed") == 2 and f"({mode} mode)" in text
+        assert "Failure type: nonzero_exit" in text and "Failure type: app_exception" in text and "line 29" in text
+        assert KEY not in text and "sk-ant" not in text and QUESTION not in text and "/workspaces" not in text and "/srv/app" not in text
+    with CaptureLog() as logged:
+        live(QUESTION, mode="owner", run=runner())
+    assert logged == [], "a good run logs no failure"
+
+
+class CaptureLog:
+    def __enter__(self):
+        self.records = []
+        outer = self
+
+        class H(logging.Handler):
+            def emit(self, record):
+                outer.records.append(record.getMessage())
+        self.handler, self.logger = H(), logging.getLogger("streamlit.ask_app")
+        self.level = self.logger.level
+        self.logger.setLevel(logging.WARNING)  # the file sets the streamlit logger to ERROR for the other tests
+        self.logger.addHandler(self.handler)
+        return self.records
+
+    def __exit__(self, *a):
+        self.logger.removeHandler(self.handler)
+        self.logger.setLevel(self.level)
+
+
+def test_scrub_removes_key_question_and_absolute_paths():
+    s = ask.scrub(f"q=Which state is slowest? key {KEY} at /a/b/c.py:12 and (/var/log/x) rel/path.py a/b 1/2 https://h.io/p",
+                  (KEY,), "Which state is slowest?")
+    assert s == "q=[question] key [redacted] at <path>:12 and (<path>) rel/path.py a/b 1/2 https://h.io/p", s
+    assert ask.scrub("x" * 5000, limit=100).endswith("...") and ask.scrub(None) == ""
+    assert ask.scrub("hi there", (), "hi") == "hi there", "very short questions are not replaced"
+
+
+def test_screen_owner_failure_details_and_public_none():
+    for owner in (True, False):
+        with environment(DEMO_MODE="owner" if owner else None, OLIST_AGENT_API_KEY=KEY):
+            at = app_test().run()
+            at.session_state["failure"] = ask.failure_info("nonzero_exit", 3, None, "boom\nat /srv/x/y.py", ENV, QUESTION)
+            at.session_state["message"] = ask.MSG_FAILED
+            at.run()
+            assert not at.exception
+            titles = [e.label for e in at.expander]
+            assert ("Failure details" in titles) == owner, (owner, titles)
+            text = screen_text(at) + "\n".join(str(t.value) for t in at.expander[0].text) if owner and at.expander else screen_text(at)
+            assert ask.MSG_FAILED in text
+            assert ("Failure type: nonzero_exit" in text) == owner and "/srv/x" not in text
+
 
 
 # -- the screen itself (Streamlit's own test runner, no browser) ----------------------------------------------

@@ -18,6 +18,7 @@ The logic is plain functions so the tests can drive it without a browser; the sc
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import re
 import signal
@@ -87,11 +88,14 @@ MSG_SESSION = f"You have used your {SESSION_LIMIT} live questions for this sessi
 MSG_BUSY = "Another live question is being answered right now. Please try again in a minute, or open a saved example."
 MSG_DAILY = "The daily limit of live questions has been reached. Please come back tomorrow, or open a saved example."
 MSG_TIMEOUT = "That took longer than 5 minutes, so it was stopped. Try a simpler question, or open a saved example."
+STDERR_LINES = 20
+log = logging.getLogger("streamlit.ask_app")  # the Streamlit server console
 MSG_FAILED = "Something went wrong while answering. Please try again later, or open a saved example."
 
 _KEY_SHAPE = re.compile(r"sk-[A-Za-z0-9_\-]{12,}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 _MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#<>$&|~:])")
+_ABS_PATH = re.compile(r"(?<![\w/.\-])/(?!/)(?:[\w.\-@+~]+/)*[\w.\-@+~]+")
 _JSON_BLOCK = re.compile(r"```json\s*(.*?)```", re.DOTALL)
 
 
@@ -111,6 +115,15 @@ def clean(text, secrets=(), limit=4000):
 def md_plain(text, limit=600):
     """text for a markdown call (st.header, st.button): markdown characters escaped so it is shown as typed, one line."""
     return _MD_SPECIAL.sub(r"\\\1", " ".join(clean(text, limit=limit).split()))
+
+
+def scrub(text, secrets=(), question=None, limit=2000):
+    """text for the owner's failure details and for the server log: the question, the API key (and anything shaped like
+    one) and absolute file paths are replaced, control characters dropped."""
+    s = "" if text is None else str(text)
+    if question and len(question.strip()) >= 4:
+        s = s.replace(question.strip(), "[question]")
+    return _ABS_PATH.sub("<path>", clean(s, secrets, limit))
 
 
 def plain_label(text):
@@ -251,9 +264,52 @@ def progress_text(events):
     return "Revising after review…" if last > 1 else "Writing SQL…"
 
 
+def _read_result(path):
+    """(dict, None) or (None, "missing" | "unreadable")."""
+    try:
+        text = Path(path).read_text(encoding="utf-8")
+    except FileNotFoundError:
+        return None, "missing"
+    except OSError:
+        return None, "unreadable"
+    try:
+        data = json.loads(text)
+    except ValueError:
+        return None, "unreadable"
+    return (data, None) if isinstance(data, dict) and isinstance(data.get("status"), str) else (None, "unreadable")
+
+
+def failure_info(kind, exit_code=None, side=None, stderr="", env=None, question=None, error=None):
+    """What the owner sees for a failed run, all scrubbed: kind is one of timeout, nonzero_exit, missing_result_file,
+    unreadable_result_file, analyst_failed, app_exception. No question text, no key, no absolute paths."""
+    secrets = ((env or {}).get(KEY_ENV),)
+
+    def sc(text, limit=300):
+        return scrub(text, secrets, question, limit)
+
+    side = side if isinstance(side, dict) else {}
+    exits = [a.get("analyst_exit") for a in (side.get("attempts") or []) if isinstance(a, dict)]
+    lines = (stderr or "").replace("\r", "").splitlines()[-STDERR_LINES:]
+    return {"type": kind, "exit_code": exit_code if isinstance(exit_code, int) else None,
+            "status": sc(side.get("status"), 60) or None, "error": sc(error if error is not None else side.get("error")) or None,
+            "analyst_exits": [x for x in exits if isinstance(x, int)][:5],
+            "stderr_tail": [sc(line) for line in lines]}
+
+
+def failure_text(f):
+    """The failure details as plain lines for st.text and the log (the strings are already scrubbed)."""
+    out = [f"Failure type: {f['type']}", f"Exit code: {f['exit_code'] if f['exit_code'] is not None else 'none'}",
+           f"Pipeline result status: {f['status'] or 'none'}", f"Error field: {f['error'] or 'none'}"]
+    if f.get("analyst_exits"):
+        out.append(f"Analyst exit codes by attempt: {f['analyst_exits']}")
+    out.append(f"Last {len(f['stderr_tail'])} line(s) of the pipeline's stderr:" if f["stderr_tail"] else "The pipeline wrote nothing to stderr.")
+    return "\n".join(out + f["stderr_tail"])
+
+
 def run_pipeline(question, env, cmd=None, timeout=TIMEOUT_SECONDS, on_progress=None):
     """Run the pipeline on one question. {"ok": True, "side": dict, "trace": list} or {"ok": False, "message": str}.
-    Nothing the child prints is kept or shown. on_progress(events) is called once at the start and then about every
+    Nothing the child prints is shown to visitors; its last stderr lines go into the "failure" dict (scrubbed) for the
+    owner and the log. on_progress(events) is called once at the start and then about every
     POLL_SECONDS with the trace events so far (None if the trace cannot be read); it never changes the result."""
     cmd = list(cmd) if cmd else [sys.executable, str(PIPELINE)]
     payload = json.dumps({"question": question, "answer_schema": ANSWER_SCHEMA})
@@ -263,25 +319,32 @@ def run_pipeline(question, env, cmd=None, timeout=TIMEOUT_SECONDS, on_progress=N
             proc = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
                                     text=True, cwd=ROOT, start_new_session=True,
                                     env=child_env(env, side_path, trace_path))
-        except OSError:
-            return {"ok": False, "message": MSG_FAILED}
+        except OSError as exc:
+            return {"ok": False, "message": MSG_FAILED, "failure": failure_info(
+                "app_exception", env=env, question=question, error=f"{type(exc).__name__}: could not start the pipeline")}
         deadline = time.monotonic() + timeout
         first = True
         while True:
             notify(on_progress, [] if first else _trace_or_none(trace_path))
             try:
-                proc.communicate(payload if first else None, timeout=max(0.01, min(POLL_SECONDS, deadline - time.monotonic())))
+                _, stderr = proc.communicate(payload if first else None,
+                                             timeout=max(0.01, min(POLL_SECONDS, deadline - time.monotonic())))
                 break
             except subprocess.TimeoutExpired:
                 if time.monotonic() >= deadline:
                     _kill(proc)
-                    proc.communicate()
-                    return {"ok": False, "message": MSG_TIMEOUT}
+                    _, stderr = proc.communicate()
+                    return {"ok": False, "message": MSG_TIMEOUT, "failure": failure_info(
+                        "timeout", proc.returncode, None, stderr, env, question, f"stopped after {timeout:g} seconds")}
             first = False
-        side, trace = _read_json(side_path), _read_trace(trace_path)
-    if side is None or not isinstance(side.get("status"), str):
-        return {"ok": False, "message": MSG_FAILED}
-    return {"ok": True, "side": side, "trace": trace}
+        side, why = _read_result(side_path)
+        trace = _read_trace(trace_path)
+    code = proc.returncode
+    if side is None:
+        kind = "nonzero_exit" if code else ("missing_result_file" if why == "missing" else "unreadable_result_file")
+        return {"ok": False, "message": MSG_FAILED, "failure": failure_info(kind, code, None, stderr, env, question)}
+    failure = failure_info("analyst_failed", code, side, stderr, env, question) if side.get("status") == "analyst_failed" else None
+    return {"ok": True, "side": side, "trace": trace, "failure": failure}
 
 
 def start_live(question, mode, session, env, daily, lock, runner=None, on_progress=None):
@@ -308,14 +371,23 @@ def start_live(question, mode, session, env, daily, lock, runner=None, on_progre
     try:
         try:
             result = runner(question, env) if on_progress is None else runner(question, env, on_progress)
-        except Exception:  # whatever went wrong, the visitor sees one friendly line
-            result = {"ok": False, "message": MSG_FAILED}
+        except Exception as exc:  # whatever went wrong, the visitor sees one friendly line
+            result = {"ok": False, "message": MSG_FAILED, "failure": failure_info(
+                "app_exception", env=env, question=question, error=f"{type(exc).__name__}: {exc}")}
     finally:
         if held:
             lock.release()
+    failure = result.get("failure") if isinstance(result.get("failure"), dict) else None
     if not result.get("ok"):
-        return {"kind": "error", "message": result.get("message") or MSG_FAILED, "view": None}
-    return {"kind": "ok", "message": "", "view": build_view(result["side"], result["trace"], (env.get(KEY_ENV),))}
+        failure = failure or failure_info("app_exception", env=env, question=question, error="the run returned no result")
+        outcome = {"kind": "error", "message": result.get("message") or MSG_FAILED, "view": None}
+    else:
+        outcome = {"kind": "ok", "message": "", "view": build_view(result["side"], result["trace"], (env.get(KEY_ENV),))}
+    if failure:
+        log.warning("live run failed (%s mode)\n%s", mode, failure_text(failure))  # scrubbed, no question text
+        if not public:
+            outcome["failure"] = failure  # only the owner's screen ever gets the details
+    return outcome
 
 
 # -- turning a result into something to show ----------------------------------------------------------------
@@ -583,6 +655,11 @@ def render_view(view, st, owner=False):
                f"million input / output tokens, as of {PRICE_DATE}), with no cache discounts.")
 
 
+def show_failure(failure, st):
+    with st.expander("Failure details"):
+        st.text(failure_text(failure))
+
+
 def progress_display(st):
     """(on_progress, finish) for one live question. The st.status block is created when the run starts (never for a
     refused question) and shows only the fixed lines of progress_text(); if the trace cannot be read the line is a
@@ -633,6 +710,7 @@ def main():
             if st.button(plain_label(ex["question"]), key=f"example_{i}"):
                 st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
                 st.session_state.pop("message", None)
+                st.session_state.pop("failure", None)
 
     st.subheader("Ask your own question")
     question = st.text_area("Your question about the Olist data", key="question", height=100,
@@ -645,6 +723,7 @@ def main():
         outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
                              shared_state["lock"], on_progress=on_progress)
         finish(outcome["kind"] == "ok")
+        st.session_state["failure"] = outcome.get("failure") if owner else None
         if outcome["kind"] == "ok":
             st.session_state["shown"] = {"question": question.strip(), "view": outcome["view"], "live": True}
             st.session_state.pop("message", None)
@@ -653,6 +732,8 @@ def main():
 
     if st.session_state.get("message"):
         st.warning(st.session_state["message"])
+    if owner and st.session_state.get("failure"):
+        show_failure(st.session_state["failure"], st)
     shown = st.session_state.get("shown")
     if shown:
         st.divider()
