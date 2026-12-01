@@ -315,7 +315,7 @@ def test_owner_save_writes_only_the_view():
         example = ask.example_from_view("Which state is slowest?", view_of("retry"), (KEY,))
         path = ask.save_example(example, tmp)
         data = json.loads(path.read_text())
-        assert set(data) == {"version", "saved_at", "question", "label", "view"} and path.parent == Path(tmp)
+        assert set(data) == {"version", "saved_at", "question", "view"}, "no label unless one was typed" and path.parent == Path(tmp)
         for raw in ("attempts", "handoff", "shipped_response", "events", "config", "messages", "headers"):
             assert raw not in data["view"] and raw not in data, raw
         assert {"status", "headline", "metric_definition", "assumptions", "sql", "reviewer", "tokens", "cost_usd"} <= set(data["view"])
@@ -1297,13 +1297,16 @@ def wrapped_main(extra=""):
     return AppTest.from_file(str(path), default_timeout=60)
 
 
+LONG_QUESTION = ("Show me, for every customer state with at least one hundred delivered orders, the average delivery time in days "
+                 "and the late delivery rate side by side, and tell me whether the slower states are also the ones with the lowest "
+                 "average review score, because I want to explain the differences to the regional managers this week. " * 2)
+
+
 def write_examples(folder):
     folder = Path(folder)
     ask.save_example(ask.example_from_view("Which state has the slowest deliveries overall in the whole data?", view_of("approved"), label="Slowest state"), folder)
     ask.save_example(ask.example_from_view("What share of delivered orders arrived late, by customer state and month?", view_of("approved")), folder)
-    old = ask.example_from_view("An old file saved before labels existed, with a long question text", view_of("approved"))
-    del old["label"]
-    ask.save_example(old, folder)
+    ask.save_example(ask.example_from_view(LONG_QUESTION, view_of("approved")), folder)
 
 
 def test_page_order_wide_layout_and_no_banner():
@@ -1320,18 +1323,23 @@ def test_page_order_wide_layout_and_no_banner():
             title, intro = pos(lambda t, v: t == "title"), pos(lambda t, v: v == ask.INTRO)
             note = pos(lambda t, v: v == ask.DATA_NOTE)
             box, ask_live = pos(lambda t, v: t == "text_area"), pos(lambda t, v: t == "button" and v == "Ask live")
-            heading = pos(lambda t, v: v == "Try an example")
+            heading = pos(lambda t, v: v == "Saved questions")
             first_example = pos(lambda t, v: t == "button" and v == "Slowest state")
             assert title < intro < note < box < ask_live < heading < first_example, "note, then box, then examples"
-            assert texts[intro] == "Ask a business question about Brazilian e-commerce data in plain English."
+            assert texts[intro] == ask.INTRO and texts[note] == ask.DATA_NOTE and types[note][0] == "caption"
             assert not at.info and not [w for w in at.warning], "no banner of any colour"
-            assert ask.OWNER_WARNING not in "\n".join(texts) and ask.NOTICE not in "\n".join(str(n) for t, n in types if t != "markdown")
-            assert names[-1] == "markdown" and types[names.index("expander")][1] == "About this demo" and names.index("expander") > first_example
+            assert ask.OWNER_WARNING not in "\n".join(texts)
+            assert "expander" not in names, "no 'About this demo' expander"
+            assert texts.index("Click one to see the saved answer instantly.") == heading + 1
             # the box and the button are in the first column, the examples in the second; the answer comes after both
             columns = [e for e in at.main.children.values() if e.type == "flex_container"][0]
             left, right = [columns.children[k] for k in sorted(columns.children)][:2]
             assert [t for t, _ in flat(left)][0] == "text_area" and "Ask live" in [v for _, v in flat(left)]
-            assert "Try an example" in [v for _, v in flat(right)] and "Ask live" not in [v for _, v in flat(right)]
+            assert "Saved questions" in [v for _, v in flat(right)] and "Ask live" not in [v for _, v in flat(right)]
+            left_flat = flat(left)
+            notice_at = [v for _, v in left_flat].index(ask.NOTICE_LINKED)
+            assert notice_at > [v for _, v in left_flat].index("Ask live"), "the notice sits under the Ask live button"
+            assert ask.NOTICE not in [v for _, v in flat(right)] and ask.README_URL in ask.NOTICE_LINKED
             # the remaining-questions line sits beside the button, public mode only, with no mention of cost
             left_text = " ".join(str(v) for _, v in flat(left))
             assert ("Live questions left in this session" in left_text) == (mode is None) and "cost" not in left_text.lower() and "$" not in left_text
@@ -1339,35 +1347,39 @@ def test_page_order_wide_layout_and_no_banner():
             top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
             kinds = [t for t, _ in top]
             assert ("markdown", "**Question**") in top, "the answer area is outside the columns, at full width"
-            assert kinds.index("flex_container") < top.index(("markdown", "**Question**")) < kinds.index("expander")
+            assert kinds.index("flex_container") < top.index(("markdown", "**Question**"))
 
 
 def test_example_buttons_with_and_without_a_label():
+    q2 = "What share of delivered orders arrived late, by customer state and month?"
     with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
         write_examples(tmp)
         loaded = {e["label"] for e in ask.load_examples(tmp)}
-        assert loaded == {"Slowest state", "What share of delivered orders arrived l", "An old file saved before labels existed,"}
-        assert all(len(l) <= 40 for l in loaded)
+        assert loaded == {"Slowest state", q2, LONG_QUESTION}, "a question without a label is shown in full, never cut"
         at = wrapped_main().run()
         labels = [b.label for b in at.button]
-        assert "Slowest state" in labels and "What share of delivered orders arrived l" in labels
-        assert "An old file saved before labels existed," in labels, "an old file without a label still loads"
+        assert "Slowest state" in labels and ask.plain_label(q2) in labels and ask.plain_label(LONG_QUESTION) in labels
+        assert len(LONG_QUESTION) > 300 and ask.plain_label(LONG_QUESTION).replace("\\", "") == LONG_QUESTION, "no truncation, no ellipsis"
+        assert not [l for l in labels if l.endswith("...")]
         [b for b in at.button if b.label == "Slowest state"][0].click().run()
         text = screen_text(at)
         assert "Which state has the slowest deliveries overall in the whole data?" in text, "the full question"
         assert "21.41%" in text and not at.exception, "and the saved answer"
         assert ask.AI_CAPTION in [c.value for c in at.caption]
-        # a label that is not a string, or empty, falls back to the question
+        # a label that is not a string, or blank, falls back to the full question
         data = json.loads(next(Path(tmp).glob("which-state*.json")).read_text())
-        data["label"] = 5
-        (Path(tmp) / "odd.json").write_text(json.dumps(data))
-        assert "Which state has the slowest deliveries ove"[:40] in {e["label"] for e in ask.load_examples(tmp)}
-        assert ask.example_from_view("Q " * 40, view_of("approved"))["label"] == ("Q " * 40)[:40]
+        for odd in (5, "", "   ", None):
+            data["label"] = odd
+            (Path(tmp) / "odd.json").write_text(json.dumps(data))
+            assert data["question"] in {e["label"] for e in ask.load_examples(tmp)}, odd
+        assert "label" not in ask.example_from_view("Q?", view_of("approved")) and "label" not in ask.example_from_view("Q?", view_of("approved"), label="  ")
         assert ask.example_from_view("Q?", view_of("approved"), label="  My label ")["label"] == "My label"
         assert len(ask.example_from_view("Q?", view_of("approved"), label="x" * 100)["label"]) == 40
+        long_saved = ask.example_from_view(LONG_QUESTION, view_of("approved"))
+        assert long_saved["question"] == LONG_QUESTION[:ask.OWNER_MAX_QUESTION_CHARS]
 
 
-def test_ai_caption_expander_and_owner_save_label_and_tooltip():
+def test_ai_caption_notice_and_owner_save_label_and_tooltip():
     for mode in (None, "owner"):
         with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
             at = ui_run(mode, "approved", [good_chart("bar")])
@@ -1376,22 +1388,17 @@ def test_ai_caption_expander_and_owner_save_label_and_tooltip():
             assert captions.count(ask.AI_CAPTION) == 1, "one caption with the answer"
             order = [str(v) for _, v in flat(at.main)]
             assert order.index("**Question**") < order.index(ask.AI_CAPTION) < order.index("21.41%") if "21.41%" in order else True
-            expander = at.expander[-1]
-            assert expander.label == "About this demo" and expander.proto.expanded is False, "collapsed at the bottom"
-            body = "\n".join(str(getattr(e, "value", "")) for e in expander.markdown)
-            for wanted in (ask.HOW_IT_WORKS, ask.NOTICE, f"[Read the README]({ask.README_URL})"):
-                assert wanted in body, wanted
-            for wanted in ("writes and runs the SQL", "reviewer agent checks the answer", "one retry", "a person takes over",
-                           "not graded", "AI model and can be wrong"):
-                assert wanted in body, wanted
-            assert ask.README_URL.endswith("#readme") and ask.README_URL.startswith("https://github.com/")
+            assert "About this demo" not in [e.label for e in at.expander], "the About this demo expander is gone"
+            assert ask.NOTICE_LINKED in captions and "not graded" in ask.NOTICE_LINKED and "AI model and can be wrong" in ask.NOTICE_LINKED
+            assert f"[README]({ask.README_URL})" in ask.NOTICE_LINKED and ask.README_URL.startswith("https://github.com/")
+            assert "writes and runs the SQL" in ask.INTRO and "one retry and then goes to a person" in ask.INTRO
             if mode is None:
                 assert not save_buttons(at) and not at.text_input, "public mode: no label box, no Save"
                 continue
             assert len(save_buttons(at)) == 1 and save_buttons(at)[0].proto.help == ask.OWNER_WARNING
             assert not at.warning and not at.info, "the owner message is a tooltip, not a banner"
             box = at.text_input[0]
-            assert box.value == "Which state is slowest?"[:40] and box.proto.max_chars == 40
+            assert box.value == "" and box.proto.max_chars == 40, "no default label: the full question is shown unless one is typed"
             with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=KEY):
                 box.input("Slowest state").run()
                 save_buttons(at)[0].click().run()
@@ -1523,12 +1530,16 @@ def test_data_note_in_both_modes():
             at = app_test().run()
             assert not at.exception
             assert ask.DATA_NOTE in [str(c.value) for c in at.caption], mode
-    note = ask.DATA_NOTE
-    for wanted in ("About the data", "about 100,000 orders", "Brazilian marketplace", "mostly 2017 and 2018",
-                   "delivered orders through August 2018", "No cost or profit data", "margins and profitability can't be answered",
-                   "saved examples are always available"):
-        assert wanted in note, wanted
-    assert not re.search(r"\d+ (live )?questions|\$|R\$|price|cost\b(?! or)", note), "no daily number, no prices"
+            assert ask.INTRO in [str(m.value) for m in at.markdown], mode
+    assert ask.INTRO == ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
+                         "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
+                         "retry and then goes to a person.")
+    assert ask.DATA_NOTE == ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
+                             "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
+                             "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
+                             "about margins or profitability can't be answered. Live questions are limited each day; the saved questions "
+                             "are always available.")
+    assert not re.search(r"\d+ (live )?questions|\$|R\$|price", ask.DATA_NOTE), "no daily number and no prices"
 
 
 def test_clicking_a_saved_example_needs_no_key_and_no_run():

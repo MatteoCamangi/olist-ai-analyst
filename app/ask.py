@@ -110,18 +110,21 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
-HOW_IT_WORKS = ("How it works: an analyst agent writes and runs the SQL, a reviewer agent checks the answer, anything the "
-                "reviewer is not happy with gets one retry, and then a person takes over.")
 README_URL = "https://github.com/MatteoCamangi/olist-ai-analyst#readme"
 AI_CAPTION = "AI-generated, can be wrong"
-LABEL_CHARS = 40
+LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
 # delivered order was placed 2018-08-29; docs/metrics.md and docs/data_notes.md: no refund, return, cost or commission data.
-DATA_NOTE = ("About the data: about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 (delivered orders "
-             "through August 2018). No cost or profit data, so margins and profitability can't be answered. Live "
-             "questions are limited each day; saved examples are always available.")
+DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
+             "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
+             "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
+             "about margins or profitability can't be answered. Live questions are limited each day; the saved questions "
+             "are always available.")
 OWNER_WARNING = "Save only questions you wrote yourself; never copy a question from the eval files."
-INTRO = "Ask a business question about Brazilian e-commerce data in plain English."
+INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
+         "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
+         "retry and then goes to a person.")
+NOTICE_LINKED = NOTICE.replace("the README", f"the [README]({README_URL})")
 STATUSES = ("approved", "approved_after_retry", "needs_human_review", "analyst_failed")
 FAILED_BADGE = ("error", "The analyst could not answer this question")  # the only badge left: no "approved" badges
 CHART_NOTE = "Chart drawn from the analyst's query results"
@@ -170,7 +173,7 @@ def scrub(text, secrets=(), question=None, limit=2000):
 
 def plain_label(text):
     """A button label with markdown characters escaped, so it is shown as typed."""
-    return re.sub(r"([\\`*_{}\[\]()#+\-.!|~<>$&])", r"\\\1", clean(text, limit=120))
+    return re.sub(r"([\\`*_{}\[\]()#+\-.!|~<>$&])", r"\\\1", clean(text, limit=OWNER_MAX_QUESTION_CHARS))
 
 
 # -- configuration and limits ------------------------------------------------------------------------------
@@ -766,20 +769,23 @@ def load_examples(folder=None):
         except (OSError, ValueError):
             continue
         if isinstance(data, dict) and isinstance(data.get("question"), str) and _valid_view(data.get("view")):
-            question = clean(data["question"], limit=300)
+            question = clean(data["question"], limit=OWNER_MAX_QUESTION_CHARS)
             label = data.get("label") if isinstance(data.get("label"), str) else ""
             examples.append({"question": question, "view": data["view"],
-                             "label": clean(label.strip() or question, limit=10_000)[:LABEL_CHARS]})
+                             "label": clean(label.strip(), limit=100) or question})  # no label: the full question
     return examples
 
 
 def example_from_view(question, view, secrets=(), now=None, label=None):
-    """What is saved: the question, a short button label (default: the first 40 characters of the question), the cleaned
-    view and the time. No raw API payloads, no trace events."""
+    """What is saved: the question, an optional short button label (left out when empty: the button then shows the full
+    question), the cleaned view and the time. No raw API payloads, no trace events."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    question = clean(question, secrets, OWNER_MAX_QUESTION_CHARS)
-    label = clean((label or "").strip() or question, secrets, 10_000)[:LABEL_CHARS]
-    return {"version": 1, "saved_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "question": question, "label": label, "view": view}
+    out = {"version": 1, "saved_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+           "question": clean(question, secrets, OWNER_MAX_QUESTION_CHARS), "view": view}
+    label = clean((label or "").strip(), secrets, 10_000)[:LABEL_CHARS]
+    if label:
+        out["label"] = label
+    return out
 
 
 def slugify(question):
@@ -924,9 +930,11 @@ def main():
         if not owner:
             left_col.caption(f"Live questions left in this session: {max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))}. "
                              f"Left today for everyone: {shared_state['daily'].remaining()}.")
+        st.caption(NOTICE_LINKED)
     with right:
         if examples:
-            st.subheader("Try an example")
+            st.subheader("Saved questions")
+            st.caption("Click one to see the saved answer instantly.")
             for i, ex in enumerate(examples):
                 if st.button(plain_label(ex["label"]), key=f"example_{i}", help="A saved result, not a live run", width="stretch"):
                     st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
@@ -960,7 +968,7 @@ def main():
         except Exception as exc:  # a result that cannot be drawn must not hide the owner's Save button
             st.warning("This result could not be displayed." + (f" ({type(exc).__name__} at {_raised_at(exc)})" if owner else ""))
         if owner and shown["live"]:
-            label = st.text_input("Label for the button of this example", value=clean(shown["question"], limit=10_000)[:LABEL_CHARS],
+            label = st.text_input("Short label for the button (optional; empty shows the full question)", value="",
                                   max_chars=LABEL_CHARS, key=f"label_{slugify(shown['question'])}")
             if st.button("Save as example", help=OWNER_WARNING):
                 try:
@@ -970,11 +978,6 @@ def main():
                     st.warning("This question is already saved.")
                 except (OSError, ValueError):
                     st.warning("Could not save the example.")
-
-    with st.expander("About this demo"):
-        st.write(HOW_IT_WORKS)
-        st.write(NOTICE)
-        st.markdown(f"[Read the README]({README_URL})")
 
 
 if __name__ == "__main__":
