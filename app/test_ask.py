@@ -516,6 +516,17 @@ def test_money_rule_is_in_the_generic_schema_only():
     assert "R$" not in ans_format, "the eval answer format is untouched"
 
 
+def test_correlation_instructions_are_in_the_schema():
+    text = ask.ANSWER_SCHEMA["answer"]["details"]
+    for wanted in ("state the coefficient and its type (Pearson or Spearman)", "the number of observations",
+                   "weak, moderate or strong", "below 0.3 weak, 0.3 to 0.6 moderate, above 0.6 strong", "absolute value",
+                   "share of the variation it explains (the coefficient squared)", "Prefer showing group averages next to the coefficient",
+                   "correlation does not prove cause"):
+        assert wanted in text, wanted
+    import yaml
+    assert yaml.safe_load(yaml.safe_dump(ask.ANSWER_SCHEMA)) == ask.ANSWER_SCHEMA
+
+
 def test_chart_validation():
     for kind, chart in valid_fixtures().items():
         assert ask.validate_chart(chart) == (ask.chart_from(chart), None) and ask.chart_from(chart)["chart_type"] == kind, kind

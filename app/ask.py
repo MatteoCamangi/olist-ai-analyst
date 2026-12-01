@@ -55,6 +55,11 @@ MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands 
               'amount without the currency.')
 PLAIN_NAMES = ('Write category names in plain words (health and beauty), not raw database names (health_beauty), '
                'in the headline and the details.')
+CORRELATION_RULE = ("For a correlation, state the coefficient and its type (Pearson or Spearman), the number of "
+                    "observations, and whether it is weak, moderate or strong (rough guide by absolute value: below 0.3 "
+                    "weak, 0.3 to 0.6 moderate, above 0.6 strong). When helpful, give the share of the variation it "
+                    "explains (the coefficient squared). Prefer showing group averages next to the coefficient. Say "
+                    "explicitly that correlation does not prove cause.")
 DATASET_RULE = ('Say "the dataset", never "marts" or a table or schema name, in explanations and when you cannot answer.')
 CHART = {  # one item of answer.charts (answer.chart_data, one chart with the same fields, is still read for saved examples)
     "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
@@ -89,7 +94,7 @@ ANSWER_SCHEMA = {
                     "explicitly that the data cannot prove causes; do not offer causes (holidays, promotions) unless the "
                     "data shows them. Refer to sellers by their ID and note that the dataset has only anonymised seller "
                     "IDs. If the chart type you used differs from what the user asked for, say which type you used. "
-                    + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
+                    + CORRELATION_RULE + " " + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
         "metric_definition": "string. " + MONEY_RULE + " " + DATASET_RULE,
         "charts": [CHART],
     },
