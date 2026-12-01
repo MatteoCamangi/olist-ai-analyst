@@ -116,7 +116,12 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
-README_URL = "https://github.com/MatteoCamangi/olist-ai-analyst#readme"
+REPO_URL = "https://github.com/MatteoCamangi/olist-ai-analyst"  # the one place the repository address is written
+README_URL = REPO_URL + "#readme"
+# Static markup built only from our own constants: a small muted link, right-aligned, at the baseline of the title row.
+GITHUB_LINK_HTML = (f'<div style="text-align:right;font-size:0.85rem;padding-bottom:0.6rem;">'
+                    f'<a href="{REPO_URL}" target="_blank" rel="noopener noreferrer" '
+                    f'style="color:#6b7280;text-decoration:none;">GitHub ↗</a></div>')
 # Static CSS (no visitor or model text in it). Streamlit buttons are one line with an ellipsis; the saved-question buttons
 # (keys example_0, example_1, ... give them the class st-key-example_N) wrap their text and grow in height. Ask live and
 # every other button are untouched.
@@ -967,7 +972,9 @@ def main():
         return {"lock": threading.Lock(), "daily": DailyCap(daily_cap_limit(os.environ))}
 
     shared_state = shared()
-    st.title("Ask the AI analyst")
+    title_col, link_col = st.columns([5, 1], vertical_alignment="bottom")  # narrow right column; wraps under the title on phones
+    title_col.title("Ask the AI analyst")
+    link_col.markdown(GITHUB_LINK_HTML, unsafe_allow_html=True)
     st.write(INTRO)
     st.caption(DATA_NOTE)
 

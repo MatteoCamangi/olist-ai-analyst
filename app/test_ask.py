@@ -1405,7 +1405,7 @@ def test_page_order_wide_layout_and_no_banner():
             assert "expander" not in names, "no 'About this demo' expander"
             assert texts.index("Click one to see the saved answer instantly.") == heading + 1
             # the box and the button are in the first column, the examples in the second; the answer comes after both
-            columns = [e for e in at.main.children.values() if e.type == "flex_container"][0]
+            columns = [e for e in at.main.children.values() if e.type == "flex_container"][1]  # [0] is the title row
             left, right = [columns.children[k] for k in sorted(columns.children)][:2]
             assert [t for t, _ in flat(left)][0] == "text_area" and "Ask live" in [v for _, v in flat(left)]
             assert "Saved questions" in [v for _, v in flat(right)] and "Ask live" not in [v for _, v in flat(right)]
@@ -1422,7 +1422,7 @@ def test_page_order_wide_layout_and_no_banner():
             top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
             kinds = [t for t, _ in top]
             assert ("markdown", "**Question**") not in top and "divider" not in kinds, "no Question heading, no divider"
-            cols = kinds.index("flex_container")
+            cols = kinds.index("flex_container", kinds.index("flex_container") + 1)  # the second row: question box and examples
             caption = next(i for i, (t, v) in enumerate(top) if t == "caption" and str(v).endswith(ask.AI_CAPTION))
             assert cols < caption and kinds[caption + 1] == "subheader", "the answer area is outside the columns; the headline follows the question line"
             assert "Which state has the slowest deliveries overall in the whole data?" in top[caption][1]
@@ -1511,6 +1511,32 @@ def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped
         assert [b.key for b in at.button if b.key and b.key.startswith("example_")] and not any(b.key and b.key.startswith("example_") for b in at.button if b.label == "Ask live")
 
 
+def test_repo_link_next_to_the_title_in_both_modes():
+    assert ask.REPO_URL == "https://github.com/MatteoCamangi/olist-ai-analyst" and ask.README_URL == ask.REPO_URL + "#readme"
+    assert (HERE / "ask.py").read_text().count("github.com/") == 1, "the address is written once"
+    html = ask.GITHUB_LINK_HTML
+    assert f'href="{ask.REPO_URL}"' in html and ">GitHub ↗</a>" in html and "text-align:right" in html
+    assert 'rel="noopener noreferrer"' in html and "color:#6b7280" in html and "font-size:0.85rem" in html
+    assert "<button" not in html and "<script" not in html and "{" not in html, "static, a plain muted link, not a button"
+    assert not hasattr(ask, "SOURCE_LINE")
+    for mode in (None, "owner"):
+        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            at = app_test().run()
+            assert not at.exception
+            assert [str(m.value) for m in at.markdown].count(html) == 1, mode
+            everything = screen_text(at)
+            assert "Source code, evaluation results and how it was built" not in everything, "the old line is gone"
+            assert f"[README]({ask.REPO_URL}#readme)" in everything, "the disclaimer links to REPO_URL + #readme"
+            # the title row: title on the left, the link in the narrow right column, both before the intro
+            row = [e for e in at.main.children.values() if e.type == "flex_container"][0]
+            left, right = [row.children[k] for k in sorted(row.children)][:2]
+            assert [t for t, _ in flat(left)] == ["title"] and flat(left)[0][1] == "Ask the AI analyst"
+            assert flat(right) == [("markdown", html)]
+            texts = [str(v) for _, v in flat(at.main)]
+            assert texts.index(html) < texts.index(ask.INTRO) < texts.index(ask.DATA_NOTE) and texts.index(ask.INTRO) + 1 == texts.index(ask.DATA_NOTE)
+    assert 'vertical_alignment="bottom"' in (HERE / "ask.py").read_text() and "st.columns([5, 1]" in (HERE / "ask.py").read_text()
+
+
 def test_limits_note_counter_and_status_next_to_the_button():
     assert ask.LIMITS_NOTE == (f"Live questions are limited: {ask.SESSION_LIMIT} per visit, plus a small daily total shared by all "
                                "visitors. Saved questions are always free and unlimited.")
@@ -1522,7 +1548,7 @@ def test_limits_note_counter_and_status_next_to_the_button():
         assert ask.LIMITS_NOTE in [c.value for c in public.caption]
         assert "1 of 2 live questions left" in [c.value for c in public.caption], "the counter already shows the question just used"
         # the progress status sits in the left column, under the Ask live button and above the limits note and the disclaimer
-        left = [e for e in public.main.children.values() if e.type == "flex_container"][0].children[0]
+        left = [e for e in public.main.children.values() if e.type == "flex_container"][1].children[0]
         inside = flat(left)
         kinds = [t for t, _ in inside]
         order = [(t, str(v)) for t, v in inside]
