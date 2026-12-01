@@ -478,7 +478,10 @@ def test_money_rule_is_in_the_generic_schema_only():
     assert "one decimal" in answer["headline"] and "two decimals for averages and unit prices" in answer["headline"]
     assert "R$ 10,000" in answer["headline"]
     chart = answer["chart_data"]
-    assert set(chart) == {"chart_type", "title", "unit", "x_unit", "points"}
+    assert set(chart) == {"chart_type", "title", "unit", "x_unit", "ordered", "note", "points"}
+    assert "set ordered true when the labels have a natural order" in chart["ordered"] and "left out" in chart["note"]
+    for field in ("headline", "details"):
+        assert "plain words (health and beauty), not raw database names" in answer[field], field
     for kind in ("bar", "line", "pie", "grouped_bar", "stacked_bar", "scatter"):
         assert kind in chart["chart_type"] and kind in ask.CHART_TYPES
     for wanted in ("rankings", "trends over time", "parts of one whole", "second dimension", "relationship between two measures",
@@ -563,7 +566,8 @@ def test_bar_charts_colours_ranking_and_labels():
     assert enc["y"]["sort"] == [r["label"] for r in rows] and enc["y"]["axis"]["labelLimit"] == 0, "no truncated labels"
     assert all(r["label"].startswith("State ") for r in rows), "prettified: underscores to spaces, capitalised"
     assert [r["colour"] for r in rows] == ask.PALETTE and enc["color"]["scale"] is None, "a different colour per bar, 8 bars"
-    assert enc["x"]["title"] == "%"
+    assert enc["x"]["axis"]["title"] == "%" and enc["x"]["axis"]["labelExpr"] == "datum.label + '%'", "ticks like 18%"
+    assert [r["tip"] for r in rows][0].endswith("%") and re.fullmatch(r"\d+\.\d%", rows[0]["tip"]), "tooltips with one decimal"
     ten = spec_of(drawn({**good_chart("bar"), "points": pts(10)}))[1]
     assert [r["colour"] for r in ten] == [ask.PALETTE[i % 8] for i in range(10)]
     spec27, rows27 = spec_of(drawn({**good_chart("bar"), "points": pts(27)}))
@@ -576,6 +580,60 @@ def test_bar_charts_colours_ranking_and_labels():
     assert ask.CHART_NOTE in drawn(good_chart("bar")).strings(("caption",))
 
 
+def test_ordered_buckets_use_one_colour_and_keep_their_order():
+    buckets = ["0_3_days", "4_7_days", "8_14_days", "15_30_days", "31_plus_days"]
+    chart = {**good_chart("bar"), "unit": "orders", "ordered": True,
+             "points": [{"label": b, "value": v} for b, v in zip(buckets, (50, 90, 20, 70, 10))]}
+    spec, rows = spec_of(drawn(chart))
+    assert [r["label"] for r in rows] == ["0 3 days", "4 7 days", "8 14 days", "15 30 days", "31 plus days"], "given order, not sorted"
+    assert {r["colour"] for r in rows} == {ask.PALETTE[0]}
+    unordered = spec_of(drawn({**chart, "ordered": False}))[1]
+    assert [r["value"] for r in unordered] == [90, 70, 50, 20, 10] and len({r["colour"] for r in unordered}) == 5, "categories: sorted, a colour each"
+    many = [{"label": f"m_{i:02d}", "value": float(i + 1)} for i in range(12)]
+    ordered_many = spec_of(drawn({**good_chart("bar"), "ordered": True, "points": many}))[1]
+    assert len({r["colour"] for r in ordered_many}) == 1 and [r["label"] for r in ordered_many][:2] == ["M 00", "M 01"], "no top-3 highlight"
+    for junk in ("yes", 1, None, [True]):
+        assert ask.chart_from({**good_chart("bar"), "ordered": junk})["ordered"] is False
+    assert ask.chart_from({**good_chart("bar"), "ordered": True})["ordered"] is True
+
+
+def test_percent_unit_ticks_and_tooltips_and_other_units_unchanged():
+    for kind in ("line", "pie"):
+        spec, rows = spec_of(drawn({**good_chart(kind, n=4), "unit": "%"}))
+        assert all(r["tip"].endswith("%") for r in rows), kind
+        tip = [t for t in spec["encoding"]["tooltip"] if t.get("field") == "tip"][0]
+        assert tip["title"] == "value"
+    spec, rows = spec_of(drawn({**good_chart("line", n=3), "unit": "%", "points": [{"label": "a", "value": 12.4}, {"label": "b", "value": 18}]}))
+    assert [r["tip"] for r in rows] == ["12.4%", "18.0%"] and spec["encoding"]["y"]["axis"]["labelExpr"] == "datum.label + '%'"
+    spec, rows = spec_of(drawn({**good_chart("line"), "unit": "R$"}))
+    assert "labelExpr" not in spec["encoding"]["y"]["axis"] and spec["encoding"]["y"]["axis"]["title"] == "R$"
+    assert all("%" not in r["tip"] for r in rows)
+
+
+def test_series_and_legend_labels_are_prettified():
+    chart = {**series_chart("grouped_bar"), "points": [{"label": f"order_month_{c}", "value": c + k, "series": f"payment_type_{k}"} for c in range(3) for k in range(2)]}
+    for kind in ("line", "grouped_bar", "stacked_bar"):
+        spec, rows = spec_of(drawn({**chart, "chart_type": kind}))
+        assert spec["encoding"]["color"]["scale"]["domain"] == ["Payment type 0", "Payment type 1"], kind
+        assert {r["series"] for r in rows} == {"Payment type 0", "Payment type 1"} and rows[0]["label"] == "Order month 0"
+    assert ask.pretty("health_beauty") == "Health beauty" and ask.pretty("") == ""
+
+
+def test_excluded_period_note_under_the_chart():
+    rec = drawn({**good_chart("line"), "note": "August 2018 left out: partial month"})
+    caps = rec.strings(("caption",))
+    shown = ask.md_plain("August 2018 left out: partial month")  # escaped, so it is shown as typed
+    assert shown in caps and caps.index(shown) < caps.index(ask.CHART_NOTE)
+    assert caps.count(ask.CHART_NOTE) == 1
+    assert not [c for c in drawn(good_chart("line")).strings(("caption",)) if "left out" in c]
+    hostile = drawn({**good_chart("line"), "note": "**x** [a](https://evil.example) <b>y</b>"})
+    cap = [c for c in hostile.strings(("caption",)) if "evil.example" in c][0]
+    assert "[a]" not in cap and "**" not in cap and "<b>" not in cap, "the note is shown as typed, never as markup"
+    assert ask.chart_from({**good_chart(), "note": 5})["note"] == "" and len(ask.chart_from({**good_chart(), "note": "n" * 500})["note"]) <= 203
+    pie = drawn({**good_chart("pie", n=12), "note": "N"})
+    assert "N" in pie.strings(("caption",))
+
+
 def test_line_scatter_and_multi_series_charts():
     spec, rows = spec_of(drawn(good_chart("line", n=4)))
     assert spec["mark"]["type"] == "line" and spec["encoding"]["y"]["scale"]["domainMin"] == 0, "axis starts at 0"
@@ -585,13 +643,13 @@ def test_line_scatter_and_multi_series_charts():
     for kind in ("line", "grouped_bar", "stacked_bar"):
         spec, rows = spec_of(drawn(series_chart(kind, n_series=3)))
         color = spec["encoding"]["color"]
-        assert color["field"] == "series" and color["scale"] == {"domain": ["s0", "s1", "s2"], "range": ask.PALETTE[:3]}, kind
+        assert color["field"] == "series" and color["scale"] == {"domain": ["S0", "S1", "S2"], "range": ask.PALETTE[:3]}, kind
         assert color["legend"], "a legend for multi-series charts"
         assert ("xOffset" in spec["encoding"]) == (kind == "grouped_bar"), kind
     spec, rows = spec_of(drawn(scatter_chart(5)))
     enc = spec["encoding"]
     assert spec["mark"]["type"] == "circle" and enc["x"]["type"] == "quantitative" and enc["y"]["type"] == "quantitative"
-    assert enc["y"]["title"] == "days" and enc["x"]["title"] == "R$" and len(rows) == 5
+    assert enc["y"]["axis"]["title"] == "days" and enc["x"]["axis"]["title"] == "R$" and len(rows) == 5
 
 
 def test_each_type_draws_one_chart_and_malformed_draws_none():

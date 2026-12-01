@@ -52,18 +52,20 @@ CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMR
 MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands separators; no decimals for totals above '
               'R$ 10,000; two decimals for averages and unit prices). Percentages have one decimal. Never write a money '
               'amount without the currency.')
+PLAIN_NAMES = ('Write category names in plain words (health and beauty), not raw database names (health_beauty), '
+               'in the headline and the details.')
 DATASET_RULE = ('Say "the dataset", never "marts" or a table or schema name, in explanations and when you cannot answer.')
 ANSWER_SCHEMA = {
     "status": "answered | cannot_answer",
     "answer": {
         "headline": ("string: ONE sentence of at most about 140 characters with the single most important figure; put "
-                     "other figures in details. " + MONEY_RULE + " " + DATASET_RULE),
+                     "other figures in details. " + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
         "details": ("list of detail (string): extra figures and caveats. For a question with several parts, answer each "
                     "part as its own short line. For a why question, describe what the data shows, with numbers, and say "
                     "explicitly that the data cannot prove causes; do not offer causes (holidays, promotions) unless the "
                     "data shows them. Refer to sellers by their ID and note that the dataset has only anonymised seller "
                     "IDs. If the chart type you used differs from what the user asked for, say which type you used. "
-                    + MONEY_RULE + " " + DATASET_RULE),
+                    + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
         "metric_definition": "string. " + MONEY_RULE + " " + DATASET_RULE,
         "chart_data": {
             "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
@@ -76,6 +78,10 @@ ANSWER_SCHEMA = {
                            "otherwise set chart_data to null. Every value must come from your own query results."),
             "title": "string",
             "unit": 'string: what the values (the y axis) measure, for example "R$", "%" or "orders"',
+            "ordered": ("boolean: set ordered true when the labels have a natural order (day ranges, months, age "
+                        "buckets), false for unordered categories such as states or product categories"),
+            "note": ("string, optional: when your details say that a partial or excluded period was left out, say so "
+                     "here in a few words, for example 'August 2018 left out: partial month'. Otherwise leave it out."),
             "x_unit": "string, scatter only: what x measures",
             "points": ("list of point, each {label (string), value (number: plain, no currency symbol or thousands "
                        "separator), series (string, optional: only for line, grouped_bar and stacked_bar, at most 6 "
@@ -551,7 +557,8 @@ def validate_chart(data, secrets=()):
         if spec["total"] and sum(p["value"] for p in out) <= 0:
             return None, "values do not add up to a whole"
     return {"chart_type": data["chart_type"], "title": c(data.get("title"), 120), "unit": c(data.get("unit"), 40),
-            "x_unit": c(data.get("x_unit"), 40), "points": out}, None
+            "x_unit": c(data.get("x_unit"), 40), "ordered": data.get("ordered") is True,
+            "note": c(data.get("note"), 200) if isinstance(data.get("note"), str) else "", "points": out}, None
 
 
 def chart_from(data, secrets=()):
@@ -568,38 +575,58 @@ def _base(rows, height=300):
     return alt.Chart(pd.DataFrame(rows)).properties(height=height), alt
 
 
+def _pts(chart):  # category and series names in plain words: underscores to spaces, capitalised
+    return [{**p, "label": pretty(p["label"]), "series": pretty(p["series"]) if p.get("series") else None, "tip": _tip(p["value"], chart["unit"])}
+            for p in chart["points"]]
+
+
+def _tip(v, unit):  # a "%" unit shows one decimal and the sign in tooltips
+    return f"{v:.1f}%" if unit == "%" else f"{v:,.2f}".rstrip("0").rstrip(".")
+
+
+def _vaxis(alt, unit):  # ticks like 18% when the unit is "%"
+    return alt.Axis(title=unit or None, **({"labelExpr": "datum.label + '%'"} if unit == "%" else {}))
+
+
 def _series_color(alt, points):
     names = list(dict.fromkeys(p["series"] for p in points))
     return alt.Color("series:N", title=None, scale=alt.Scale(domain=names, range=PALETTE[:len(names)]),
                      legend=alt.Legend(orient="bottom")), names
 
 
-def draw_bar(chart):  # a ranking: horizontal, largest first, every label in full, one colour per bar up to 10
-    pts = sorted(chart["points"], key=lambda p: -p["value"])
-    labels = [pretty(p["label"]) for p in pts]
-    rows = [{"label": l, "value": p["value"], "colour": PALETTE[i % 8] if len(pts) <= 10 else (PALETTE[0] if i < 3 else "#A9BCD0")}
-            for i, (l, p) in enumerate(zip(labels, pts))]
+def draw_bar(chart):  # horizontal, every label in full. Unordered: largest first, a colour per bar up to 10, else top 3
+    pts = _pts(chart)  # highlighted. Ordered buckets (day ranges, months) keep their order and use one colour
+    if not chart["ordered"]:
+        pts.sort(key=lambda p: -p["value"])
+    many = len(pts) > 10
+    rows = [{"label": p["label"], "value": p["value"], "tip": p["tip"],
+             "colour": PALETTE[0] if chart["ordered"] or (many and i < 3) else "#A9BCD0" if many else PALETTE[i % 8]}
+            for i, p in enumerate(pts)]
     base, alt = _base(rows, 26 * len(rows) + 40)
     return base.mark_bar().encode(
-        y=alt.Y("label:N", sort=labels, title=None, axis=alt.Axis(labelLimit=0)), x=alt.X("value:Q", title=chart["unit"] or None),
-        color=alt.Color("colour:N", scale=None), tooltip=["label", "value"]), None
+        y=alt.Y("label:N", sort=[r["label"] for r in rows], title=None, axis=alt.Axis(labelLimit=0)),
+        x=alt.X("value:Q", axis=_vaxis(alt, chart["unit"])), color=alt.Color("colour:N", scale=None),
+        tooltip=["label", alt.Tooltip("tip", title="value")]), None
 
 
 def draw_line(chart):  # y starts at 0 when nothing is negative
-    base, alt = _base(chart["points"])
-    labels = list(dict.fromkeys(p["label"] for p in chart["points"]))
-    scale = alt.Scale(domainMin=0) if min(p["value"] for p in chart["points"]) >= 0 else alt.Scale()
-    color = _series_color(alt, chart["points"])[0] if chart["points"][0]["series"] else alt.value(PALETTE[0])
-    return base.mark_line(point=True).encode(x=alt.X("label:N", sort=labels, title=None), y=alt.Y("value:Q", title=chart["unit"] or None, scale=scale),
-                                             color=color, tooltip=["label", "value"]), None
+    pts = _pts(chart)
+    base, alt = _base(pts)
+    scale = alt.Scale(domainMin=0) if min(p["value"] for p in pts) >= 0 else alt.Scale()
+    color = _series_color(alt, pts)[0] if pts[0]["series"] else alt.value(PALETTE[0])
+    return base.mark_line(point=True).encode(
+        x=alt.X("label:N", sort=list(dict.fromkeys(p["label"] for p in pts)), title=None),
+        y=alt.Y("value:Q", axis=_vaxis(alt, chart["unit"]), scale=scale), color=color,
+        tooltip=["label", alt.Tooltip("tip", title="value")] + (["series"] if pts[0]["series"] else [])), None
 
 
 def _grouped(stacked):
     def draw(chart):
-        base, alt = _base(chart["points"])
-        labels = list(dict.fromkeys(p["label"] for p in chart["points"]))
-        enc = dict(x=alt.X("label:N", sort=labels, title=None), y=alt.Y("value:Q", title=chart["unit"] or None),
-                   color=_series_color(alt, chart["points"])[0], tooltip=["label", "series", "value"])
+        pts = _pts(chart)
+        base, alt = _base(pts)
+        enc = dict(x=alt.X("label:N", sort=list(dict.fromkeys(p["label"] for p in pts)), title=None),
+                   y=alt.Y("value:Q", axis=_vaxis(alt, chart["unit"])), color=_series_color(alt, pts)[0],
+                   tooltip=["label", "series", alt.Tooltip("tip", title="value")])
         if not stacked:
             enc["xOffset"] = alt.XOffset("series:N")
         return base.mark_bar().encode(**enc), None
@@ -609,7 +636,7 @@ def _grouped(stacked):
 def draw_scatter(chart):
     base, alt = _base(chart["points"])
     return base.mark_circle(size=70, color=PALETTE[0]).encode(
-        x=alt.X("x:Q", title=chart["x_unit"] or None, scale=alt.Scale(zero=False)), y=alt.Y("y:Q", title=chart["unit"] or None, scale=alt.Scale(zero=False)),
+        x=alt.X("x:Q", axis=_vaxis(alt, chart["x_unit"]), scale=alt.Scale(zero=False)), y=alt.Y("y:Q", axis=_vaxis(alt, chart["unit"]), scale=alt.Scale(zero=False)),
         tooltip=["label", "x", "y"]), None
 
 
@@ -621,13 +648,13 @@ def draw_pie(chart):  # more than PIE_MAX slices: the smallest are grouped into 
         pts = pts[:PIE_MAX] + [{"label": f"Other ({len(rest)})", "value": sum(p["value"] for p in rest)}]
         note = f'Slices beyond the {PIE_MAX} largest are grouped into "{pts[-1]["label"]}".'
     total = sum(p["value"] for p in pts)
-    rows = [{"slice": f"{pretty(p['label'])} ({100 * p['value'] / total:.1f}%)", "value": p["value"]} for p in pts]
+    rows = [{"slice": f"{pretty(p['label'])} ({100 * p['value'] / total:.1f}%)", "value": p["value"], "tip": _tip(p["value"], chart["unit"])} for p in pts]
     colours = [GREY if note and i == len(pts) - 1 else PALETTE[i] for i in range(len(pts))]
     base, alt = _base(rows, 320)
     return base.mark_arc().encode(theta=alt.Theta("value:Q", stack=True), order=alt.Order("value:Q", sort="descending"),
                                   color=alt.Color("slice:N", title=None, sort=[r["slice"] for r in rows],
                                                   scale=alt.Scale(domain=[r["slice"] for r in rows], range=colours)),
-                                  tooltip=["slice", "value"]), note
+                                  tooltip=["slice", alt.Tooltip("tip", title="value")]), note
 
 
 CHART_TYPES = {  # kind, series rule, values must be >= 0, values must add up to a whole, draw function
@@ -653,6 +680,8 @@ def draw_chart(chart, st, error=None, owner=False):
     if chart["title"]:
         st.text(chart["title"])
     st.altair_chart(figure, use_container_width=True, theme=None)
+    if chart.get("note"):
+        st.caption(md_plain(chart["note"], 200))  # the analyst's own words about periods left out, as typed
     for line in (note, CHART_NOTE):
         if line:
             st.caption(line)
