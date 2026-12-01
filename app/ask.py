@@ -44,7 +44,8 @@ TIMEOUT_SECONDS = 300
 MAX_DEMOS, MAX_DEMO_BYTES = 50, 200_000
 PRICE_IN, PRICE_OUT, PRICE_DATE = 2.0, 10.0, "2026-11-03"  # dollars per million tokens (list prices)
 POLL_SECONDS = 0.5
-CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT", "ANALYST_MEMORY_LIMIT", KEY_ENV)
+CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT", "ANALYST_MEMORY_LIMIT", "OLIST_DB_PATH",
+             KEY_ENV)
 
 # The analyst and the reviewer need an answer_schema for every question; a free-text question has none, so it gets this.
 # The descriptions below are instructions to the model (the app's own text; the eval path never uses this schema).

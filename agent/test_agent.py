@@ -44,6 +44,57 @@ def assert_rejected(sql, label, contains=None):
 
 # -- sandbox -----------------------------------------------------------------------------------------------
 
+def test_db_path_default_is_unchanged_and_env_overrides_it():
+    root = sandbox.ROOT
+    assert sandbox.db_path_from_env({}) == root / "warehouse.duckdb"
+    assert sandbox.db_path_from_env({"OLIST_DB_PATH": ""}) == root / "warehouse.duckdb"
+    assert sandbox.db_path_from_env({"OLIST_DB_PATH": "   "}) == root / "warehouse.duckdb", "blank means the default"
+    assert sandbox.DB_PATH == sandbox.db_path_from_env(__import__("os").environ), "the module default follows the process environment"
+    assert sandbox.DB_ENV == "OLIST_DB_PATH" and sandbox.ALLOWED_CATALOGS == ("", "warehouse"), "the allow-list is unchanged"
+    assert sandbox.db_path_from_env({"OLIST_DB_PATH": "/srv/data/warehouse.duckdb"}) == Path("/srv/data/warehouse.duckdb")
+
+
+def test_relative_db_path_is_resolved_against_the_repo_root_not_the_cwd():
+    import os
+    here = os.getcwd()
+    with tempfile.TemporaryDirectory() as tmp:
+        os.chdir(tmp)
+        try:
+            got = sandbox.db_path_from_env({"OLIST_DB_PATH": "demo/warehouse.duckdb"})
+            assert got == sandbox.ROOT / "demo" / "warehouse.duckdb" and got.is_absolute()
+            assert sandbox.db_path_from_env({"OLIST_DB_PATH": "./x/../demo/warehouse.duckdb"}).is_absolute()
+        finally:
+            os.chdir(here)
+
+
+def test_the_sandbox_opens_the_database_named_by_the_env_path():
+    with tempfile.TemporaryDirectory() as tmp:
+        path = Path(tmp) / "warehouse.duckdb"  # the file name decides the catalog, so it stays warehouse.duckdb
+        con = duckdb.connect(str(path))
+        con.execute("CREATE SCHEMA marts")
+        con.execute("CREATE TABLE marts.fct_orders AS SELECT 1 AS order_id UNION ALL SELECT 2")
+        con.close()
+        db = sandbox.db_path_from_env({"OLIST_DB_PATH": str(path)})
+        sb = sandbox.Sandbox(db_path=db, timeout=5)
+        assert sb.run_sql("SELECT count(*) AS n FROM fct_orders").splitlines()[1] == "2"
+        assert sb.run_sql("SELECT count(*) AS n FROM marts.fct_orders").splitlines()[1] == "2"
+        assert sb.run_sql("SELECT count(*) AS n FROM warehouse.marts.fct_orders").splitlines()[1] == "2", "the catalog is warehouse"
+        assert sb.run_sql("SELECT * FROM raw.orders").startswith("ERROR")
+
+
+def test_the_marts_only_demo_database_works_unchanged_when_it_exists():
+    demo = sandbox.ROOT / "demo" / "warehouse.duckdb"
+    if not demo.exists():
+        return  # built by scripts/export_demo_db.py; the test needs it only after the export has run
+    sb = sandbox.Sandbox(db_path=sandbox.db_path_from_env({"OLIST_DB_PATH": "demo/warehouse.duckdb"}), timeout=10)
+    assert sb.run_sql("SELECT count(*) AS n FROM marts.fct_orders").splitlines()[1] == "99441"
+    assert sb.run_sql("SELECT count(*) AS n FROM warehouse.marts.fct_orders").splitlines()[1] == "99441"
+    joined = sb.run_sql("SELECT count(*) AS n FROM fct_orders o JOIN dim_customers c USING (customer_unique_id) WHERE o.is_delivered")
+    assert joined.splitlines()[1] == "96478"
+    tables = sb.run_sql("SELECT table_schema, table_name FROM information_schema.tables ORDER BY 2")
+    assert [l.split("\t")[0] for l in tables.splitlines()[1:-1]] == ["marts"] * 5
+    assert sb.run_sql("SELECT * FROM raw.orders").startswith("ERROR")
+
 def test_reading_files_fails():
     assert_rejected(f"SELECT * FROM read_text('{EVAL_FILE}')", "read_text")
     assert_rejected("SELECT * FROM read_csv('data/raw/olist_orders_dataset.csv')", "read_csv")

@@ -28,6 +28,7 @@ run_sql never raises: every failure comes back to the model as text.
 """
 import datetime as dt
 import decimal
+import os
 import re
 import threading
 from pathlib import Path
@@ -37,7 +38,21 @@ import sqlglot
 from sqlglot import exp
 
 ROOT = Path(__file__).resolve().parent.parent
-DB_PATH = ROOT / "warehouse.duckdb"
+DB_ENV = "OLIST_DB_PATH"
+
+
+def db_path_from_env(env):
+    """The database file: OLIST_DB_PATH when set and not empty (a relative path is resolved against the repo root), else
+    warehouse.duckdb in the repo root. A hosted copy points it at the marts-only demo/warehouse.duckdb, which must keep
+    the file name warehouse.duckdb because ALLOWED_CATALOGS names the catalog."""
+    value = (env.get(DB_ENV) or "").strip()
+    if not value:
+        return ROOT / "warehouse.duckdb"
+    path = Path(value)
+    return path if path.is_absolute() else ROOT / path
+
+
+DB_PATH = db_path_from_env(os.environ)
 DEFAULT_SCHEMA = "marts"
 ALLOWED_SCHEMAS = ("marts", "information_schema")
 SCOPES = {"marts": "marts", "raw": "raw"}  # scope -> the one data schema the agent may read

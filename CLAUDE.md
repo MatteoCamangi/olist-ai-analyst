@@ -33,6 +33,7 @@ Build and evaluate AI analyst agents on the Olist e-commerce dataset (DuckDB + d
 | `ANALYST_BRIEF` | `full` (default), `minimal` | `minimal` drops the rules section of BRIEF.md |
 | `ANALYST_SCOPE` | `marts` (default), `raw` | schema the sandbox reads; `raw` needs `ANALYST_DOCS=none` |
 | `ANALYST_MEMORY_LIMIT` | e.g. `512MB`, `2GiB` (default `2GiB`, minimum `64MiB`) | DuckDB memory limit of the run_sql tool; set it lower where the app has little RAM. Not an ablation: no prompt change, not in the USAGE line |
+| `OLIST_DB_PATH` | file path; default `warehouse.duckdb` in the repo root; a relative path is resolved against the repo root | DuckDB file the run_sql tool opens. A hosted copy uses the marts-only `demo/warehouse.duckdb` (the file name must stay `warehouse.duckdb`: the sandbox allows only that catalog; the raw scope does not work on it). Not an ablation; the app passes it to the pipeline |
 | `ANALYST_FEEDBACK_FILE` | file path | text appended to the user message (the pipeline's retry feedback) |
 | `REVIEWER_MODEL` | `claude-*`, default claude-sonnet-5-5 | reviewer model |
 | `PIPELINE_MAX_RETRIES` | integer, default 1 | retries after revise or reject |
@@ -49,8 +50,9 @@ From the repo root with the venv active. Details and flags: evals/README.md and 
 - Reviewer eval (dev cases): `python evals/reviewer/run_reviewer_eval.py --label <label>`.
 - Pipeline eval (dev): `python evals/run_eval.py --split dev --label <label> --agent-cmd "python agent/pipeline.py"`.
 - Hidden runs: the same commands with `--split hidden ... --confirm-hidden`, only under the rules below.
+- Demo database (marts only, for hosting): `python scripts/export_demo_db.py` writes `demo/warehouse.duckdb` (`--overwrite` to replace it); rerun it after every `dbt build`.
 - Live demo: `streamlit run app/ask.py` (`DEMO_MODE=owner` for owner mode; live questions cost about $0.15 each).
-- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python app/test_ask.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`.
+- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python app/test_ask.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`, `python scripts/test_export_demo_db.py`.
 
 ## Rules that must not be broken
 - The default analyst prompt hash (sha256 5b29b55d...4e68; full value in agent/test_agent.py) must stay unchanged. A test checks it.

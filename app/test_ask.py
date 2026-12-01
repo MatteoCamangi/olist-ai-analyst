@@ -279,12 +279,12 @@ def test_failures_are_friendly_and_never_show_child_output():
 
 def test_child_gets_only_the_environment_it_needs():
     env = {"PATH": os.environ.get("PATH", ""), "HOME": "/tmp", ask.KEY_ENV: KEY, "ANALYST_MEMORY_LIMIT": "512MB",
-           "ANALYST_MODEL": "claude-opus-5-5", "ANALYST_DOCS": "none", "REVIEWER_MODEL": "claude-opus-5-5", "PIPELINE_MAX_RETRIES": "9",
+           "OLIST_DB_PATH": "demo/warehouse.duckdb", "ANALYST_MODEL": "claude-opus-5-5", "ANALYST_DOCS": "none", "REVIEWER_MODEL": "claude-opus-5-5", "PIPELINE_MAX_RETRIES": "9",
            "SOME_OTHER_SECRET": "hunter2", "DEMO_MODE": "owner", "AWS_SECRET_ACCESS_KEY": "x"}
     out = ask.run_pipeline("What is the question?", env, cmd=fake("env"))
     assert out["ok"], out
     names = set(out["side"]["env_names"])
-    assert {ask.KEY_ENV, "ANALYST_MEMORY_LIMIT", "PIPELINE_RESULT_FILE", "AGENT_TRACE_FILE", "PATH"} <= names
+    assert {ask.KEY_ENV, "ANALYST_MEMORY_LIMIT", "OLIST_DB_PATH", "PIPELINE_RESULT_FILE", "AGENT_TRACE_FILE", "PATH"} <= names
     for forbidden in ("ANALYST_MODEL", "ANALYST_DOCS", "REVIEWER_MODEL", "PIPELINE_MAX_RETRIES", "SOME_OTHER_SECRET",
                       "DEMO_MODE", "AWS_SECRET_ACCESS_KEY"):
         assert forbidden not in names, forbidden
