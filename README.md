@@ -2,6 +2,9 @@
 
 This repo is an AI data analyst for the Olist dataset, about 100,000 orders from a Brazilian online marketplace. You ask it a business question in plain English, like which state has the highest rate of late deliveries, or how revenue splits across product categories. It writes the SQL, runs it on a DuckDB database whose tables were built and tested with dbt, and answers with the number, the assumptions behind it and the definition of the metric it used.
 
+**Try it live:** [olist-ai-analyst-demo.streamlit.app](https://olist-ai-analyst-demo.streamlit.app)
+(saved answers are instant; a few live questions are available each day).
+
 If the data can't answer the question, or the question rests on something that isn't true, it says so instead of guessing.
 
 A second agent, the reviewer, reads each answer next to the SQL it ran, the results and the metric definitions. If something looks off, it sends the answer back for one retry. If the answer still isn't right, it is held back for a human to look at instead of being sent to whoever asked.
