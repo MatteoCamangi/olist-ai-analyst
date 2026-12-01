@@ -141,6 +141,23 @@ def test_render_shows_each_part():
     assert "A human analyst will follow up" in "\n".join(withheld.strings()) and "21.41" not in "\n".join(withheld.strings(("text",)))
 
 
+def test_withheld_details_only_in_owner_mode():
+    view = view_of("withheld")
+    assert view["sql"] or view["reviewer"]  # the case has details, so hiding them is a real check
+    public = Recorder()
+    ask.render_view(view, public)
+    assert not [c for c in public.calls if c[0] in ("expander", "code")]
+    text = "\n".join(public.strings())
+    assert "A human analyst will follow up" in text and "not verified" not in text and "Tokens:" not in text
+    public_explicit = Recorder()
+    ask.render_view(view, public_explicit, owner=False)
+    assert public_explicit.calls == public.calls
+    owner = Recorder()
+    ask.render_view(view, owner, owner=True)
+    assert [c for c in owner.calls if c[0] == "expander"] and any(c[0] == "code" for c in owner.calls)
+    assert "not verified" in "\n".join(owner.strings())
+
+
 def test_model_and_visitor_text_is_plain_text():
     hostile = "<img src=x onerror=alert(1)> [click](https://evil.example/p) ![i](https://evil.example/i.png) **bold** <script>x</script>"
     side = copy.deepcopy(CASES["retry"]["side"])

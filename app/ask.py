@@ -395,14 +395,17 @@ def save_example(example, folder=None):
 
 # -- the screen --------------------------------------------------------------------------------------------
 
-def render_view(view, st):
+def render_view(view, st, owner=False):
     """Show one result. st is the streamlit module (or a recorder in the tests). Model and visitor text only ever goes
-    to st.text and st.code; the markdown calls below carry fixed text of ours."""
+    to st.text and st.code; the markdown calls below carry fixed text of ours. For a withheld answer only owner mode
+    shows the SQL and reviewer details; public mode (the default here) shows the badge and the message only."""
     kind, label = view["badge"]
     getattr(st, kind)(label)
     if view["status"] == "needs_human_review":
         st.markdown("**Message for the person who asked**")
         st.text(view["stakeholder_message"])
+        if not owner:
+            return
         st.caption("The answer was held back. The details below are shown for transparency and were not verified.")
     elif view["status"] != "analyst_failed":
         if view["prose"]:
@@ -498,7 +501,7 @@ def main():
         st.divider()
         st.markdown("**Question**")
         st.text(shown["question"])
-        render_view(shown["view"], st)
+        render_view(shown["view"], st, owner=owner)
         if owner and shown["live"]:
             if st.button("Save as example"):
                 try:
