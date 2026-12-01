@@ -8,6 +8,7 @@ import copy
 import json
 import logging
 import os
+import re
 import sys
 import tempfile
 import threading
@@ -334,7 +335,7 @@ def test_app_never_touches_gold_answers_or_hidden_files():
     imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)} | \
                {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert imported <= {"datetime", "hashlib", "json", "os", "re", "signal", "subprocess", "sys", "tempfile", "threading",
-                        "pathlib", "streamlit", "time", "pandas", "logging"}, imported
+                        "pathlib", "streamlit", "time", "pandas", "logging", "traceback"}, imported
 
 
 def test_key_never_appears_in_anything_shown_or_saved():
@@ -580,9 +581,9 @@ def test_progress_follows_a_fake_pipeline_that_writes_events_over_time():
 
 def test_start_live_passes_progress_only_when_asked():
     calls = []
-    def run3(question, env, progress):
-        calls.append(progress)
-        return ask.run_pipeline(question, env, cmd=fake(), on_progress=progress)
+    def run3(question, env, on_progress=None):
+        calls.append(on_progress)
+        return ask.run_pipeline(question, env, cmd=fake(), on_progress=on_progress)
     got = []
     out = ask.start_live("Which state?", "public", {}, ENV, ask.DailyCap(5), threading.Lock(), runner=run3, on_progress=got.append)
     assert out["kind"] == "ok" and got and got[0] == []
@@ -711,6 +712,8 @@ def test_failure_details_for_each_kind_of_failure():
     out = live(QUESTION, mode="owner", run=raising)
     f = out["failure"]
     assert out["kind"] == "error" and f["type"] == "app_exception" and "RuntimeError" in f["error"]
+    assert re.fullmatch(r"test_ask\.py:\d+", f["where"]) and f"Raised at: {f['where']}" in ask.failure_text(f)
+    assert "failure" not in live(QUESTION, mode="public", run=raising), "public mode never sees where it happened"
     assert KEY not in ask.failure_text(f) and QUESTION not in ask.failure_text(f) and "/srv/app" not in ask.failure_text(f)
     assert live(QUESTION, mode="owner", run=lambda q, e: {"ok": False})["failure"]["type"] == "app_exception"
     assert "failure" not in live(QUESTION, mode="owner", run=runner())
@@ -780,6 +783,66 @@ def test_screen_owner_failure_details_and_public_none():
             text = screen_text(at) + "\n".join(str(t.value) for t in at.expander[0].text) if owner and at.expander else screen_text(at)
             assert ask.MSG_FAILED in text
             assert ("Failure type: nonzero_exit" in text) == owner and "/srv/x" not in text
+
+
+
+# -- the real UI path: question typed, Ask live clicked, a fake pipeline command behind it ----------------------
+
+FAKE_UI = r"""
+import json, os, sys, time
+json.loads(sys.stdin.read())
+fixtures, case, with_trace = %r, "approved", %r
+data = json.load(open(fixtures))["cases"][case]
+if with_trace:
+    for event in data["trace"]:
+        time.sleep(0.6)
+        with open(os.environ["AGENT_TRACE_FILE"], "a") as f:
+            f.write(json.dumps(event) + "\n")
+else:
+    time.sleep(0.6)
+json.dump(data["side"], open(os.environ["PIPELINE_RESULT_FILE"], "w"))
+"""
+
+
+def ui_app(with_trace=True):
+    """The real main() of ask.py. Only ask.PIPELINE is pointed at a fake pipeline file; run_pipeline, start_live and the
+    progress display are the real ones."""
+    tag = "t" if with_trace else "n"
+    fake_pipeline = Path(_TMP.name) / f"fake_ui_pipeline_{tag}.py"
+    fake_pipeline.write_text(FAKE_UI % (str(FIXTURES), with_trace))
+    wrapper = Path(_TMP.name) / f"ui_wrapper_{tag}.py"
+    wrapper.write_text(
+        "import sys\n"
+        f"sys.path.insert(0, {str(HERE)!r})\n"
+        "import ask\n"
+        "from pathlib import Path\n"
+        f"ask.PIPELINE = Path({str(fake_pipeline)!r})\n"
+        "ask.main()\n")
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(str(wrapper), default_timeout=60)
+
+
+def click_ask(at, question="Which state is slowest?"):
+    at.run()
+    at.text_area[0].input(question).run()
+    [b for b in at.button if b.label == "Ask live"][0].click().run()
+    return at
+
+
+def test_ui_path_live_question_public_and_owner_with_and_without_trace():
+    for mode in (None, "owner"):
+        for with_trace in (True, False):
+            with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=KEY):
+                at = click_ask(ui_app(with_trace))
+                label = (mode, with_trace)
+                assert not at.exception, (label, at.exception)
+                text = screen_text(at)
+                assert "21.41%" in text and ask.MSG_FAILED not in text, label
+                assert not at.session_state["failure"] if "failure" in at.session_state else True
+                assert not [e for e in at.expander if e.label == "Failure details"], label
+                assert at.session_state["shown"]["live"] is True
+                if mode == "owner":
+                    assert [b for b in at.button if b.label == "Save as example"], label
 
 
 

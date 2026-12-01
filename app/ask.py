@@ -27,6 +27,7 @@ import sys
 import tempfile
 import threading
 import time
+import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -279,7 +280,13 @@ def _read_result(path):
     return (data, None) if isinstance(data, dict) and isinstance(data.get("status"), str) else (None, "unreadable")
 
 
-def failure_info(kind, exit_code=None, side=None, stderr="", env=None, question=None, error=None):
+def _raised_at(exc):
+    """file name and line of the frame that raised exc, e.g. "ask.py:314" (the file name only, never a full path)."""
+    frames = traceback.extract_tb(exc.__traceback__)
+    return f"{Path(frames[-1].filename).name}:{frames[-1].lineno}" if frames else None
+
+
+def failure_info(kind, exit_code=None, side=None, stderr="", env=None, question=None, error=None, where=None):
     """What the owner sees for a failed run, all scrubbed: kind is one of timeout, nonzero_exit, missing_result_file,
     unreadable_result_file, analyst_failed, app_exception. No question text, no key, no absolute paths."""
     secrets = ((env or {}).get(KEY_ENV),)
@@ -292,7 +299,7 @@ def failure_info(kind, exit_code=None, side=None, stderr="", env=None, question=
     lines = (stderr or "").replace("\r", "").splitlines()[-STDERR_LINES:]
     return {"type": kind, "exit_code": exit_code if isinstance(exit_code, int) else None,
             "status": sc(side.get("status"), 60) or None, "error": sc(error if error is not None else side.get("error")) or None,
-            "analyst_exits": [x for x in exits if isinstance(x, int)][:5],
+            "where": sc(where, 80) or None, "analyst_exits": [x for x in exits if isinstance(x, int)][:5],
             "stderr_tail": [sc(line) for line in lines]}
 
 
@@ -300,6 +307,8 @@ def failure_text(f):
     """The failure details as plain lines for st.text and the log (the strings are already scrubbed)."""
     out = [f"Failure type: {f['type']}", f"Exit code: {f['exit_code'] if f['exit_code'] is not None else 'none'}",
            f"Pipeline result status: {f['status'] or 'none'}", f"Error field: {f['error'] or 'none'}"]
+    if f.get("where"):
+        out.append(f"Raised at: {f['where']}")
     if f.get("analyst_exits"):
         out.append(f"Analyst exit codes by attempt: {f['analyst_exits']}")
     out.append(f"Last {len(f['stderr_tail'])} line(s) of the pipeline's stderr:" if f["stderr_tail"] else "The pipeline wrote nothing to stderr.")
@@ -370,10 +379,10 @@ def start_live(question, mode, session, env, daily, lock, runner=None, on_progre
         session["live_runs"] = session.get("live_runs", 0) + 1
     try:
         try:
-            result = runner(question, env) if on_progress is None else runner(question, env, on_progress)
+            result = runner(question, env) if on_progress is None else runner(question, env, on_progress=on_progress)
         except Exception as exc:  # whatever went wrong, the visitor sees one friendly line
             result = {"ok": False, "message": MSG_FAILED, "failure": failure_info(
-                "app_exception", env=env, question=question, error=f"{type(exc).__name__}: {exc}")}
+                "app_exception", env=env, question=question, error=f"{type(exc).__name__}: {exc}", where=_raised_at(exc))}
     finally:
         if held:
             lock.release()
