@@ -1,0 +1,683 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-01T20:13:58Z",
+  "question": "Revenue in 2017 by month and by state?",
+  "view": {
+    "caveat": "Early 2017 growth is marketplace ramp-up, and November 2017 includes the Black Friday spike. Neither is a steady trend.",
+    "status": "approved",
+    "badge": null,
+    "charts": [
+      {
+        "chart": {
+          "chart_type": "line",
+          "title": "Revenue by month, 2017",
+          "unit": "R$",
+          "x_unit": "",
+          "ordered": true,
+          "note": "",
+          "points": [
+            {
+              "label": "2017-01",
+              "value": 111798.36,
+              "series": null
+            },
+            {
+              "label": "2017-02",
+              "value": 234223.4,
+              "series": null
+            },
+            {
+              "label": "2017-03",
+              "value": 359198.85,
+              "series": null
+            },
+            {
+              "label": "2017-04",
+              "value": 340669.68,
+              "series": null
+            },
+            {
+              "label": "2017-05",
+              "value": 489338.25,
+              "series": null
+            },
+            {
+              "label": "2017-06",
+              "value": 421923.37,
+              "series": null
+            },
+            {
+              "label": "2017-07",
+              "value": 481604.52,
+              "series": null
+            },
+            {
+              "label": "2017-08",
+              "value": 554699.7,
+              "series": null
+            },
+            {
+              "label": "2017-09",
+              "value": 607399.67,
+              "series": null
+            },
+            {
+              "label": "2017-10",
+              "value": 648247.65,
+              "series": null
+            },
+            {
+              "label": "2017-11",
+              "value": 987765.37,
+              "series": null
+            },
+            {
+              "label": "2017-12",
+              "value": 726033.19,
+              "series": null
+            }
+          ]
+        },
+        "error": null
+      },
+      {
+        "chart": {
+          "chart_type": "bar",
+          "title": "Revenue by customer state, 2017",
+          "unit": "R$",
+          "x_unit": "",
+          "ordered": false,
+          "note": "",
+          "points": [
+            {
+              "label": "SP",
+              "value": 2136258.96,
+              "series": null
+            },
+            {
+              "label": "RJ",
+              "value": 876499.71,
+              "series": null
+            },
+            {
+              "label": "MG",
+              "value": 708034.68,
+              "series": null
+            },
+            {
+              "label": "RS",
+              "value": 350792.78,
+              "series": null
+            },
+            {
+              "label": "PR",
+              "value": 287424.81,
+              "series": null
+            },
+            {
+              "label": "BA",
+              "value": 227453.44,
+              "series": null
+            },
+            {
+              "label": "SC",
+              "value": 223249.33,
+              "series": null
+            },
+            {
+              "label": "GO",
+              "value": 133801.01,
+              "series": null
+            },
+            {
+              "label": "DF",
+              "value": 131169.7,
+              "series": null
+            },
+            {
+              "label": "PE",
+              "value": 116445.99,
+              "series": null
+            },
+            {
+              "label": "ES",
+              "value": 115752.57,
+              "series": null
+            },
+            {
+              "label": "CE",
+              "value": 110478.99,
+              "series": null
+            },
+            {
+              "label": "PA",
+              "value": 88441.65,
+              "series": null
+            },
+            {
+              "label": "MT",
+              "value": 76051.18,
+              "series": null
+            },
+            {
+              "label": "MA",
+              "value": 58843.84,
+              "series": null
+            },
+            {
+              "label": "MS",
+              "value": 52677.62,
+              "series": null
+            },
+            {
+              "label": "PB",
+              "value": 49971.0,
+              "series": null
+            },
+            {
+              "label": "AL",
+              "value": 43342.9,
+              "series": null
+            },
+            {
+              "label": "PI",
+              "value": 35275.57,
+              "series": null
+            },
+            {
+              "label": "RN",
+              "value": 35080.3,
+              "series": null
+            },
+            {
+              "label": "SE",
+              "value": 29878.9,
+              "series": null
+            },
+            {
+              "label": "RO",
+              "value": 24119.57,
+              "series": null
+            },
+            {
+              "label": "TO",
+              "value": 23451.14,
+              "series": null
+            },
+            {
+              "label": "AC",
+              "value": 10615.97,
+              "series": null
+            },
+            {
+              "label": "AM",
+              "value": 10438.49,
+              "series": null
+            },
+            {
+              "label": "AP",
+              "value": 5947.15,
+              "series": null
+            },
+            {
+              "label": "RR",
+              "value": 1404.76,
+              "series": null
+            }
+          ]
+        },
+        "error": null
+      },
+      {
+        "chart": {
+          "chart_type": "stacked_bar",
+          "title": "Revenue by month and state, 2017 (four largest states, others grouped)",
+          "unit": "R$",
+          "x_unit": "",
+          "ordered": true,
+          "note": "Other = the 23 remaining states, calculated as the total minus SP, RJ, MG and RS",
+          "points": [
+            {
+              "label": "2017-01",
+              "value": 39615,
+              "series": "SP"
+            },
+            {
+              "label": "2017-02",
+              "value": 73929,
+              "series": "SP"
+            },
+            {
+              "label": "2017-03",
+              "value": 131721,
+              "series": "SP"
+            },
+            {
+              "label": "2017-04",
+              "value": 123446,
+              "series": "SP"
+            },
+            {
+              "label": "2017-05",
+              "value": 171540,
+              "series": "SP"
+            },
+            {
+              "label": "2017-06",
+              "value": 168995,
+              "series": "SP"
+            },
+            {
+              "label": "2017-07",
+              "value": 178146,
+              "series": "SP"
+            },
+            {
+              "label": "2017-08",
+              "value": 191871,
+              "series": "SP"
+            },
+            {
+              "label": "2017-09",
+              "value": 211451,
+              "series": "SP"
+            },
+            {
+              "label": "2017-10",
+              "value": 219804,
+              "series": "SP"
+            },
+            {
+              "label": "2017-11",
+              "value": 350790,
+              "series": "SP"
+            },
+            {
+              "label": "2017-12",
+              "value": 274952,
+              "series": "SP"
+            },
+            {
+              "label": "2017-01",
+              "value": 12048,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-02",
+              "value": 29970,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-03",
+              "value": 53374,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-04",
+              "value": 56956,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-05",
+              "value": 70967,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-06",
+              "value": 53296,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-07",
+              "value": 74962,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-08",
+              "value": 76334,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-09",
+              "value": 93058,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-10",
+              "value": 95492,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-11",
+              "value": 147782,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-12",
+              "value": 112260,
+              "series": "RJ"
+            },
+            {
+              "label": "2017-01",
+              "value": 15754,
+              "series": "MG"
+            },
+            {
+              "label": "2017-02",
+              "value": 28561,
+              "series": "MG"
+            },
+            {
+              "label": "2017-03",
+              "value": 40847,
+              "series": "MG"
+            },
+            {
+              "label": "2017-04",
+              "value": 39224,
+              "series": "MG"
+            },
+            {
+              "label": "2017-05",
+              "value": 48840,
+              "series": "MG"
+            },
+            {
+              "label": "2017-06",
+              "value": 46275,
+              "series": "MG"
+            },
+            {
+              "label": "2017-07",
+              "value": 53759,
+              "series": "MG"
+            },
+            {
+              "label": "2017-08",
+              "value": 58709,
+              "series": "MG"
+            },
+            {
+              "label": "2017-09",
+              "value": 71516,
+              "series": "MG"
+            },
+            {
+              "label": "2017-10",
+              "value": 80710,
+              "series": "MG"
+            },
+            {
+              "label": "2017-11",
+              "value": 132686,
+              "series": "MG"
+            },
+            {
+              "label": "2017-12",
+              "value": 91153,
+              "series": "MG"
+            },
+            {
+              "label": "2017-01",
+              "value": 11904,
+              "series": "RS"
+            },
+            {
+              "label": "2017-02",
+              "value": 15004,
+              "series": "RS"
+            },
+            {
+              "label": "2017-03",
+              "value": 19528,
+              "series": "RS"
+            },
+            {
+              "label": "2017-04",
+              "value": 16562,
+              "series": "RS"
+            },
+            {
+              "label": "2017-05",
+              "value": 28408,
+              "series": "RS"
+            },
+            {
+              "label": "2017-06",
+              "value": 23520,
+              "series": "RS"
+            },
+            {
+              "label": "2017-07",
+              "value": 28824,
+              "series": "RS"
+            },
+            {
+              "label": "2017-08",
+              "value": 33491,
+              "series": "RS"
+            },
+            {
+              "label": "2017-09",
+              "value": 37058,
+              "series": "RS"
+            },
+            {
+              "label": "2017-10",
+              "value": 37126,
+              "series": "RS"
+            },
+            {
+              "label": "2017-11",
+              "value": 57463,
+              "series": "RS"
+            },
+            {
+              "label": "2017-12",
+              "value": 41905,
+              "series": "RS"
+            },
+            {
+              "label": "2017-01",
+              "value": 32477,
+              "series": "Other"
+            },
+            {
+              "label": "2017-02",
+              "value": 86759,
+              "series": "Other"
+            },
+            {
+              "label": "2017-03",
+              "value": 113729,
+              "series": "Other"
+            },
+            {
+              "label": "2017-04",
+              "value": 104482,
+              "series": "Other"
+            },
+            {
+              "label": "2017-05",
+              "value": 169583,
+              "series": "Other"
+            },
+            {
+              "label": "2017-06",
+              "value": 129837,
+              "series": "Other"
+            },
+            {
+              "label": "2017-07",
+              "value": 145914,
+              "series": "Other"
+            },
+            {
+              "label": "2017-08",
+              "value": 194295,
+              "series": "Other"
+            },
+            {
+              "label": "2017-09",
+              "value": 194317,
+              "series": "Other"
+            },
+            {
+              "label": "2017-10",
+              "value": 215116,
+              "series": "Other"
+            },
+            {
+              "label": "2017-11",
+              "value": 299044,
+              "series": "Other"
+            },
+            {
+              "label": "2017-12",
+              "value": 205763,
+              "series": "Other"
+            }
+          ]
+        },
+        "error": null
+      }
+    ],
+    "chart": {
+      "chart_type": "line",
+      "title": "Revenue by month, 2017",
+      "unit": "R$",
+      "x_unit": "",
+      "ordered": true,
+      "note": "",
+      "points": [
+        {
+          "label": "2017-01",
+          "value": 111798.36,
+          "series": null
+        },
+        {
+          "label": "2017-02",
+          "value": 234223.4,
+          "series": null
+        },
+        {
+          "label": "2017-03",
+          "value": 359198.85,
+          "series": null
+        },
+        {
+          "label": "2017-04",
+          "value": 340669.68,
+          "series": null
+        },
+        {
+          "label": "2017-05",
+          "value": 489338.25,
+          "series": null
+        },
+        {
+          "label": "2017-06",
+          "value": 421923.37,
+          "series": null
+        },
+        {
+          "label": "2017-07",
+          "value": 481604.52,
+          "series": null
+        },
+        {
+          "label": "2017-08",
+          "value": 554699.7,
+          "series": null
+        },
+        {
+          "label": "2017-09",
+          "value": 607399.67,
+          "series": null
+        },
+        {
+          "label": "2017-10",
+          "value": 648247.65,
+          "series": null
+        },
+        {
+          "label": "2017-11",
+          "value": 987765.37,
+          "series": null
+        },
+        {
+          "label": "2017-12",
+          "value": 726033.19,
+          "series": null
+        }
+      ]
+    },
+    "chart_error": null,
+    "prose": "Delivered-order revenue in 2017 was about R$ 5,962,902, and São Paulo (SP) state alone contributed R$ 2,136,259, or 35.8%. The dataset has no profit or cost data, so these figures are gross item revenue. The full 12 × 27 month-by-state grid is too large to show in one table. I give the monthly totals, the state totals and a month-by-state split for the four biggest states.",
+    "headline": "Delivered-order revenue in 2017 was R$ 5,962,902, and São Paulo state contributed R$ 2,136,259 (35.8%).",
+    "details": [
+      "By month (R$): Jan 111,798; Feb 234,223; Mar 359,199; Apr 340,670; May 489,338; Jun 421,923; Jul 481,605; Aug 554,700; Sep 607,400; Oct 648,248; Nov 987,765; Dec 726,033.",
+      "November 2017 was the peak month at R$ 987,765 (16.6% of the year). It includes Black Friday (2017-11-24), a seasonal spike.",
+      "Jan to Mar 2017 growth reflects the marketplace ramp-up (750 delivered orders in January), not underlying growth.",
+      "By state, top 10 (R$): SP 2,136,259; RJ 876,500; MG 708,035; RS 350,793; PR 287,425; BA 227,453; SC 223,249; GO 133,801; DF 131,170; PE 116,446.",
+      "The smallest states are RR (R$ 1,405), AP (R$ 5,947), AM (R$ 10,438) and AC (R$ 10,616). All 27 states are in the state chart.",
+      "Month by state for the four biggest states, SP: Jan 39,615; Mar 131,721; Jun 168,995; Sep 211,451; Nov 350,790; Dec 274,952. RJ: Jan 12,048; Jun 53,296; Nov 147,782; Dec 112,260. MG: Jan 15,754; Jun 46,275; Nov 132,686; Dec 91,153. RS: Jan 11,904; Jun 23,520; Nov 57,463; Dec 41,905. Figures are in R$.",
+      "The full 12 × 27 grid is not listed cell by cell. Ask for a specific state or month to get its exact values."
+    ],
+    "metric_definition": "Revenue is the sum of item prices, excluding freight, on delivered orders, grouped by purchase month and by the customer's state. It is gross: no refunds, costs or commission are in the dataset, so profit cannot be computed.",
+    "assumptions": [
+      "Revenue is the sum of item price (freight excluded) on delivered orders only",
+      "Month is the month of the order purchase date, from 2017-01-01 to 2017-12-31",
+      "State is the customer's state, not the seller's",
+      "The month-by-state chart shows the four largest states (SP, RJ, MG, RS) and groups the other 23 as 'Other', calculated as the monthly total minus those four. Values are rounded to whole reais."
+    ],
+    "cannot_answer": false,
+    "reason": "",
+    "stakeholder_message": "",
+    "sql": [
+      {
+        "attempt": 1,
+        "sql": "SELECT order_purchase_month m, COUNT(*) orders, ROUND(SUM(order_price),2) rev FROM fct_orders WHERE is_delivered AND order_purchase_month BETWEEN DATE '2017-01-01' AND DATE '2017-12-01' GROUP BY 1 ORDER BY 1",
+        "result": "m\torders\trev\n2017-01-01\t750\t111798.36\n2017-02-01\t1653\t234223.4\n2017-03-01\t2546\t359198.85\n2017-04-01\t2303\t340669.68\n2017-05-01\t3546\t489338.25\n2017-06-01\t3135\t421923.37\n2017-07-01\t3872\t481604.52\n2017-08-01\t4193\t554699.7\n2017-09-01\t4150\t607399.67\n2017-10-01\t4478\t648247.65\n2017-11-01\t7289\t987765.37\n2017-12-01\t5513\t726033.19\n(12 rows)",
+        "is_error": false
+      },
+      {
+        "attempt": 1,
+        "sql": "SELECT customer_state s, COUNT(*) orders, ROUND(SUM(order_price),2) rev FROM fct_orders WHERE is_delivered AND order_purchase_month BETWEEN DATE '2017-01-01' AND DATE '2017-12-01' GROUP BY 1 ORDER BY 3 DESC",
+        "result": "s\torders\trev\nSP\t17071\t2136258.96\nRJ\t5968\t876499.71\nMG\t5240\t708034.68\nRS\t2591\t350792.78\nPR\t2192\t287424.81\nBA\t1527\t227453.44\nSC\t1653\t223249.33\nGO\t917\t133801.01\nDF\t881\t131169.7\nPE\t735\t116445.99\nES\t945\t115752.57\nCE\t640\t110478.99\nPA\t489\t88441.65\nMT\t409\t76051.18\nMA\t367\t58843.84\nMS\t290\t52677.62\nPB\t247\t49971.0\nAL\t198\t43342.9\nPI\t217\t35275.57\nRN\t229\t35080.3\nSE\t186\t29878.9\nRO\t134\t24119.57\nTO\t130\t23451.14\nAC\t53\t10615.97\nAM\t73\t10438.49\nAP\t28\t5947.15\nRR\t18\t1404.76\n(27 rows)",
+        "is_error": false
+      },
+      {
+        "attempt": 1,
+        "sql": "SELECT order_purchase_month m, customer_state s, ROUND(SUM(order_price),0) rev FROM fct_orders WHERE is_delivered AND order_purchase_month BETWEEN DATE '2017-01-01' AND DATE '2017-12-01' AND customer_state IN ('SP','RJ','MG','RS') GROUP BY 1,2 ORDER BY 2,1",
+        "result": "m\ts\trev\n2017-01-01\tMG\t15754.0\n2017-02-01\tMG\t28561.0\n2017-03-01\tMG\t40847.0\n2017-04-01\tMG\t39224.0\n2017-05-01\tMG\t48840.0\n2017-06-01\tMG\t46275.0\n2017-07-01\tMG\t53759.0\n2017-08-01\tMG\t58709.0\n2017-09-01\tMG\t71516.0\n2017-10-01\tMG\t80710.0\n2017-11-01\tMG\t132686.0\n2017-12-01\tMG\t91153.0\n2017-01-01\tRJ\t12048.0\n2017-02-01\tRJ\t29970.0\n2017-03-01\tRJ\t53374.0\n2017-04-01\tRJ\t56956.0\n2017-05-01\tRJ\t70967.0\n2017-06-01\tRJ\t53296.0\n2017-07-01\tRJ\t74962.0\n2017-08-01\tRJ\t76334.0\n2017-09-01\tRJ\t93058.0\n2017-10-01\tRJ\t95492.0\n2017-11-01\tRJ\t147782.0\n2017-12-01\tRJ\t112260.0\n2017-01-01\tRS\t11904.0\n2017-02-01\tRS\t15004.0\n2017-03-01\tRS\t19528.0\n2017-04-01\tRS\t16562.0\n2017-05-01\tRS\t28408.0\n2017-06-01\tRS\t23520.0\n2017-07-01\tRS\t28824.0\n2017-08-01\tRS\t33491.0\n2017-09-01\tRS\t37058.0\n2017-10-01\tRS\t37126.0\n2017-11-01\tRS\t57463.0\n2017-12-01\tRS\t41905.0\n2017-01-01\tSP\t39615.0\n2017-02-01\tSP\t73929.0\n2017-03-01\tSP\t131721.0\n2017-04-01\tSP\t123446.0\n2017-05-01\tSP\t171540.0\n2017-06-01\tSP\t168995.0\n2017-07-01\tSP\t178146.0\n2017-08-01\tSP\t191871.0\n2017-09-01\tSP\t211451.0\n2017-10-01\tSP\t219804.0\n2017-11-01\tSP\t350790.0\n2017-12-01\tSP\t274952.0\n(48 rows)",
+        "is_error": false
+      }
+    ],
+    "reviewer": [
+      {
+        "attempt": 1,
+        "verdict": "approve",
+        "error": null,
+        "reason": "Every figure traces to queries 1-3 or to simple sums of them (the 2017 total of 5,962,902, SP's 35.8% share and the 'Other' series all check out), and the definitions, population and format are correct.",
+        "findings": [
+          {
+            "check": "format",
+            "severity": "low",
+            "evidence": "\"The full 12 × 27 grid is not listed cell by cell. Ask for a specific state or month to get its exact values.\"",
+            "fix": "Optional: the month-by-state breakdown covers only four states, so the 12 × 27 grid is not fully answered. The chart point limit and the explicit statement of the limitation make this acceptable."
+          }
+        ]
+      }
+    ],
+    "retry": null,
+    "tokens": {
+      "analyst_in": 40400,
+      "analyst_out": 5316,
+      "reviewer_in": 19383,
+      "reviewer_out": 1851,
+      "tool_calls": 3
+    },
+    "cost_usd": 0.1912
+  }
+}
