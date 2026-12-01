@@ -44,7 +44,6 @@ TIMEOUT_SECONDS = 300
 MAX_DEMOS, MAX_DEMO_BYTES = 50, 200_000
 PRICE_IN, PRICE_OUT, PRICE_DATE = 2.0, 10.0, "2026-11-03"  # dollars per million tokens (list prices)
 POLL_SECONDS = 0.5
-MAX_CHART_POINTS = 50
 CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT", "ANALYST_MEMORY_LIMIT", KEY_ENV)
 
 # The analyst and the reviewer need an answer_schema for every question; a free-text question has none, so it gets this.
@@ -53,22 +52,35 @@ CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMR
 MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands separators; no decimals for totals above '
               'R$ 10,000; two decimals for averages and unit prices). Percentages have one decimal. Never write a money '
               'amount without the currency.')
+DATASET_RULE = ('Say "the dataset", never "marts" or a table or schema name, in explanations and when you cannot answer.')
 ANSWER_SCHEMA = {
     "status": "answered | cannot_answer",
     "answer": {
-        "headline": "string: the answer in one sentence. " + MONEY_RULE,
-        "details": "list of detail (string). " + MONEY_RULE,
-        "metric_definition": "string. " + MONEY_RULE,
+        "headline": ("string: ONE sentence of at most about 140 characters with the single most important figure; put "
+                     "other figures in details. " + MONEY_RULE + " " + DATASET_RULE),
+        "details": ("list of detail (string): extra figures and caveats. For a question with several parts, answer each "
+                    "part as its own short line. For a why question, describe what the data shows, with numbers, and say "
+                    "explicitly that the data cannot prove causes; do not offer causes (holidays, promotions) unless the "
+                    "data shows them. Refer to sellers by their ID and note that the dataset has only anonymised seller "
+                    "IDs. If the chart type you used differs from what the user asked for, say which type you used. "
+                    + MONEY_RULE + " " + DATASET_RULE),
+        "metric_definition": "string. " + MONEY_RULE + " " + DATASET_RULE,
         "chart_data": {
-            "chart_type": ("bar | line. Fill chart_data whenever the user asks for a chart or graph, and also on your "
-                           "own when the answer is a time series (use line) or a ranking or comparison of 3 or more "
-                           "groups (use bar). Otherwise set chart_data to null. Every value must come from your own "
-                           "query results."),
+            "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
+                           "and comparisons of 3 or more groups. line: trends over time, oldest first (one line per "
+                           "series if there are several). pie: non-negative parts of one whole. grouped_bar and "
+                           "stacked_bar: comparing groups across a second dimension (every point needs a series). "
+                           "scatter: the relationship between two measures (points are {x, y, label}). When the user "
+                           "does not name a type, pick the one that best fits the data. Fill chart_data whenever the "
+                           "user asks for a chart or graph, and on your own when one of these fits the answer; "
+                           "otherwise set chart_data to null. Every value must come from your own query results."),
             "title": "string",
-            "unit": 'string: what the values measure, for example "R$", "%" or "orders"',
-            "points": ("list of point (object with label (string) and value (number, plain, no currency symbol or "
-                       "thousands separator)). At most 50 points, in the order to be drawn (ranking order, or "
-                       "oldest first for a time series)."),
+            "unit": 'string: what the values (the y axis) measure, for example "R$", "%" or "orders"',
+            "x_unit": "string, scatter only: what x measures",
+            "points": ("list of point, each {label (string), value (number: plain, no currency symbol or thousands "
+                       "separator), series (string, optional: only for line, grouped_bar and stacked_bar, at most 6 "
+                       "series)}; for scatter each {x (number), y (number), label (string, optional)}. At most 60 "
+                       "categories (300 scatter points), in the order to be drawn."),
         },
     },
 }
@@ -421,29 +433,6 @@ def split_response(text):
     return text[:blocks[-1].start()].strip(), envelope if isinstance(envelope, dict) else {}
 
 
-def chart_from(data, secrets=()):
-    """A chart_data object checked and cleaned, or None for anything missing or malformed (then no chart is drawn):
-    chart_type bar or line, 2 to MAX_CHART_POINTS points, each a non-empty string label (unique) and a finite number."""
-    if not isinstance(data, dict) or data.get("chart_type") not in ("bar", "line"):
-        return None
-    points = data.get("points")
-    if not isinstance(points, list) or not 2 <= len(points) <= MAX_CHART_POINTS:
-        return None
-    labels, values = [], []
-    for p in points:
-        if not isinstance(p, dict) or not isinstance(p.get("label"), str) or not p["label"].strip():
-            return None
-        v = p.get("value")
-        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
-            return None
-        labels.append(clean(p["label"], secrets, 60))
-        values.append(v)
-    if len(set(labels)) != len(labels):
-        return None
-    return {"chart_type": data["chart_type"], "title": clean(data.get("title"), secrets, 120),
-            "unit": clean(data.get("unit"), secrets, 40), "labels": labels, "values": values}
-
-
 def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
@@ -470,6 +459,8 @@ def build_view(side, trace, secrets=()):
     prose, envelope = split_response(side.get("shipped_response"))
     answer = envelope.get("answer") if isinstance(envelope.get("answer"), dict) else {}
     cannot = envelope.get("status") == "cannot_answer"
+    raw_chart = answer.get("chart_data")
+    chart, chart_error = validate_chart(raw_chart, secrets) if raw_chart is not None else (None, None)
 
     results = {(e.get("attempt"), e.get("tool_use_id")): e for e in trace if e.get("event") == "tool_result"}
     sql = []
@@ -505,7 +496,7 @@ def build_view(side, trace, secrets=()):
     total_in, total_out = tokens["analyst_in"] + tokens["reviewer_in"], tokens["analyst_out"] + tokens["reviewer_out"]
     return {
         "status": status, "badge": list(FAILED_BADGE) if status == "analyst_failed" else None,
-        "chart": chart_from(answer.get("chart_data"), secrets),
+        "chart": chart, "chart_error": chart_error,
         "prose": c(prose), "headline": c(answer.get("headline"), 600), "details": strings(answer.get("details")),
         "metric_definition": c(answer.get("metric_definition"), 800), "assumptions": strings(envelope.get("assumptions")),
         "cannot_answer": cannot, "reason": c(envelope.get("reason"), 800) if cannot else "",
@@ -514,18 +505,160 @@ def build_view(side, trace, secrets=()):
     }
 
 
-# -- saved examples -----------------------------------------------------------------------------------------
+# -- charts: one validation table, one small draw function per type ----------------------------------------------
+
+PALETTE = ["#0072B2", "#E69F00", "#009E73", "#CC79A7", "#56B4E9", "#D55E00", "#F0E442", "#000000"]  # Okabe-Ito
+GREY, PIE_MAX, MAX_CATEGORIES, MAX_SERIES, MAX_SCATTER = "#999999", 8, 60, 6, 300
+_num = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and v == v and abs(v) != float("inf")
+pretty = lambda s: s.replace("_", " ")[:1].upper() + s.replace("_", " ")[1:]
+
+
+def validate_chart(data, secrets=()):
+    """(clean chart, None) or (None, reason). Driven by CHART_TYPES: kind cat = {label, value, series?} points, xy =
+    {x, y, label?}; series is no / optional / required; nonneg for parts of a whole and stacks."""
+    spec = CHART_TYPES.get(data.get("chart_type")) if isinstance(data, dict) else None
+    if spec is None:
+        return None, "unknown chart type"
+    pts = data.get("points")
+    if not isinstance(pts, list) or not all(isinstance(p, dict) for p in pts):
+        return None, "points are not a list of objects"
+    if not 2 <= len(pts) <= (MAX_SCATTER if spec["kind"] == "xy" else MAX_CATEGORIES * MAX_SERIES):
+        return None, "wrong number of points"
+    out, c = [], lambda t, n=60: clean(t, secrets, n)
+    for p in pts:
+        if spec["kind"] == "xy":
+            if not (_num(p.get("x")) and _num(p.get("y"))) or not isinstance(p.get("label", ""), (str, type(None))):
+                return None, "scatter points need numeric x and y"
+            out.append({"x": p["x"], "y": p["y"], "label": c(p.get("label") or "")})
+            continue
+        ser = p.get("series")
+        if not isinstance(p.get("label"), str) or not p["label"].strip() or not _num(p.get("value")):
+            return None, "each point needs a label and a finite numeric value"
+        if (ser is not None and (not isinstance(ser, str) or not ser.strip())) or \
+                (spec["series"] == "no" and ser is not None) or (spec["series"] == "required" and ser is None):
+            return None, "series is missing or not allowed for this chart type"
+        if spec["nonneg"] and p["value"] < 0:
+            return None, "values must not be negative for this chart type"
+        out.append({"label": c(p["label"]), "value": p["value"], "series": c(ser) if ser else None})
+    if spec["kind"] == "cat":
+        series, labels = {p["series"] for p in out}, {p["label"] for p in out}
+        if (None in series and len(series) > 1) or len(series - {None}) > MAX_SERIES or len(labels) > MAX_CATEGORIES:
+            return None, "too many series or categories, or series on only some points"
+        if len({(pretty(p["label"]), p["series"]) for p in out}) != len(out):
+            return None, "duplicate labels"
+        if spec["series"] == "required" and len(series) < 2:
+            return None, "needs at least 2 series"
+        if spec["total"] and sum(p["value"] for p in out) <= 0:
+            return None, "values do not add up to a whole"
+    return {"chart_type": data["chart_type"], "title": c(data.get("title"), 120), "unit": c(data.get("unit"), 40),
+            "x_unit": c(data.get("x_unit"), 40), "points": out}, None
+
+
+def chart_from(data, secrets=()):
+    return validate_chart(data, secrets)[0]
+
 
 def _chart_ok(chart):
-    """The shape build_view gives a chart; a saved example is checked again because the file could be edited."""
-    return (isinstance(chart, dict) and chart.get("chart_type") in ("bar", "line")
-            and isinstance(chart.get("title"), str) and isinstance(chart.get("unit"), str)
-            and isinstance(chart.get("labels"), list) and isinstance(chart.get("values"), list)
-            and 2 <= len(chart["labels"]) == len(chart["values"]) <= MAX_CHART_POINTS
-            and all(isinstance(x, str) for x in chart["labels"]) and len(set(chart["labels"])) == len(chart["labels"])
-            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf")
-                    for x in chart["values"]))
+    return validate_chart(chart)[0] is not None
 
+
+def _base(rows, height=300):
+    import altair as alt
+    import pandas as pd
+    return alt.Chart(pd.DataFrame(rows)).properties(height=height), alt
+
+
+def _series_color(alt, points):
+    names = list(dict.fromkeys(p["series"] for p in points))
+    return alt.Color("series:N", title=None, scale=alt.Scale(domain=names, range=PALETTE[:len(names)]),
+                     legend=alt.Legend(orient="bottom")), names
+
+
+def draw_bar(chart):  # a ranking: horizontal, largest first, every label in full, one colour per bar up to 10
+    pts = sorted(chart["points"], key=lambda p: -p["value"])
+    labels = [pretty(p["label"]) for p in pts]
+    rows = [{"label": l, "value": p["value"], "colour": PALETTE[i % 8] if len(pts) <= 10 else (PALETTE[0] if i < 3 else "#A9BCD0")}
+            for i, (l, p) in enumerate(zip(labels, pts))]
+    base, alt = _base(rows, 26 * len(rows) + 40)
+    return base.mark_bar().encode(
+        y=alt.Y("label:N", sort=labels, title=None, axis=alt.Axis(labelLimit=0)), x=alt.X("value:Q", title=chart["unit"] or None),
+        color=alt.Color("colour:N", scale=None), tooltip=["label", "value"]), None
+
+
+def draw_line(chart):  # y starts at 0 when nothing is negative
+    base, alt = _base(chart["points"])
+    labels = list(dict.fromkeys(p["label"] for p in chart["points"]))
+    scale = alt.Scale(domainMin=0) if min(p["value"] for p in chart["points"]) >= 0 else alt.Scale()
+    color = _series_color(alt, chart["points"])[0] if chart["points"][0]["series"] else alt.value(PALETTE[0])
+    return base.mark_line(point=True).encode(x=alt.X("label:N", sort=labels, title=None), y=alt.Y("value:Q", title=chart["unit"] or None, scale=scale),
+                                             color=color, tooltip=["label", "value"]), None
+
+
+def _grouped(stacked):
+    def draw(chart):
+        base, alt = _base(chart["points"])
+        labels = list(dict.fromkeys(p["label"] for p in chart["points"]))
+        enc = dict(x=alt.X("label:N", sort=labels, title=None), y=alt.Y("value:Q", title=chart["unit"] or None),
+                   color=_series_color(alt, chart["points"])[0], tooltip=["label", "series", "value"])
+        if not stacked:
+            enc["xOffset"] = alt.XOffset("series:N")
+        return base.mark_bar().encode(**enc), None
+    return draw
+
+
+def draw_scatter(chart):
+    base, alt = _base(chart["points"])
+    return base.mark_circle(size=70, color=PALETTE[0]).encode(
+        x=alt.X("x:Q", title=chart["x_unit"] or None, scale=alt.Scale(zero=False)), y=alt.Y("y:Q", title=chart["unit"] or None, scale=alt.Scale(zero=False)),
+        tooltip=["label", "x", "y"]), None
+
+
+def draw_pie(chart):  # more than PIE_MAX slices: the smallest are grouped into "Other (N)"; percentages in the legend
+    pts = sorted(chart["points"], key=lambda p: -p["value"])
+    note = None
+    if len(pts) > PIE_MAX:
+        rest = pts[PIE_MAX:]
+        pts = pts[:PIE_MAX] + [{"label": f"Other ({len(rest)})", "value": sum(p["value"] for p in rest)}]
+        note = f'Slices beyond the {PIE_MAX} largest are grouped into "{pts[-1]["label"]}".'
+    total = sum(p["value"] for p in pts)
+    rows = [{"slice": f"{pretty(p['label'])} ({100 * p['value'] / total:.1f}%)", "value": p["value"]} for p in pts]
+    colours = [GREY if note and i == len(pts) - 1 else PALETTE[i] for i in range(len(pts))]
+    base, alt = _base(rows, 320)
+    return base.mark_arc().encode(theta=alt.Theta("value:Q", stack=True), order=alt.Order("value:Q", sort="descending"),
+                                  color=alt.Color("slice:N", title=None, sort=[r["slice"] for r in rows],
+                                                  scale=alt.Scale(domain=[r["slice"] for r in rows], range=colours)),
+                                  tooltip=["slice", "value"]), note
+
+
+CHART_TYPES = {  # kind, series rule, values must be >= 0, values must add up to a whole, draw function
+    "bar": dict(kind="cat", series="no", nonneg=False, total=False, draw=draw_bar),
+    "line": dict(kind="cat", series="optional", nonneg=False, total=False, draw=draw_line),
+    "pie": dict(kind="cat", series="no", nonneg=True, total=True, draw=draw_pie),
+    "grouped_bar": dict(kind="cat", series="required", nonneg=False, total=False, draw=_grouped(False)),
+    "stacked_bar": dict(kind="cat", series="required", nonneg=True, total=False, draw=_grouped(True)),
+    "scatter": dict(kind="xy", series="no", nonneg=False, total=False, draw=draw_scatter),
+}
+
+
+def draw_chart(chart, st, error=None, owner=False):
+    """Draw a checked chart. Anything missing, unknown or malformed draws nothing; only the owner sees why."""
+    try:
+        if chart is None or not _chart_ok(chart):
+            raise ValueError(error or "")
+        figure, note = CHART_TYPES[chart["chart_type"]]["draw"](chart)
+    except Exception as exc:
+        if owner and (error or str(exc)):
+            st.caption(f"No chart drawn: {error or 'it could not be drawn'}")
+        return
+    if chart["title"]:
+        st.text(chart["title"])
+    st.altair_chart(figure, use_container_width=True, theme=None)
+    for line in (note, CHART_NOTE):
+        if line:
+            st.caption(line)
+
+
+# -- saved examples -----------------------------------------------------------------------------------------
 
 def _valid_view(view):
     if not isinstance(view, dict) or view.get("status") not in STATUSES:
@@ -542,6 +675,8 @@ def _valid_view(view):
                                                            for r in view["reviewer"])):
         return False
     if view.get("chart") is not None and not _chart_ok(view["chart"]):
+        return False
+    if view.get("chart_error") is not None and not isinstance(view["chart_error"], str):
         return False
     tokens = view.get("tokens")
     return isinstance(tokens, dict) and isinstance(view.get("cost_usd"), (int, float))
@@ -595,22 +730,6 @@ def save_example(example, folder=None):
 
 # -- the screen --------------------------------------------------------------------------------------------
 
-def draw_chart(chart, st):
-    """Draw a checked chart. Labels are plain strings in a data frame, never markup; anything malformed draws nothing."""
-    if not _chart_ok(chart):
-        return
-    import pandas as pd
-    frame = pd.DataFrame({"label": chart["labels"], "value": chart["values"]})
-    unit = chart["unit"] or "value"
-    if chart["title"]:
-        st.text(chart["title"])
-    if chart["chart_type"] == "line":
-        st.line_chart(frame, x="label", y="value", x_label="", y_label=unit)
-    else:
-        st.bar_chart(frame, x="label", y="value", x_label="", y_label=unit, sort=False)
-    st.caption(CHART_NOTE)
-
-
 def render_view(view, st, owner=False):
     """Show one result, answer first: the headline, the chart, then collapsed sections. st is the streamlit module (or a
     recorder in the tests). Model and visitor text goes to st.text and st.code, or through md_plain() into st.header;
@@ -631,8 +750,8 @@ def render_view(view, st, owner=False):
             st.markdown("**The data cannot answer this**")
             st.text(view["reason"])
         elif view["headline"]:
-            st.header(md_plain(view["headline"]))
-        draw_chart(view.get("chart"), st)
+            st.subheader(md_plain(view["headline"]))
+        draw_chart(view.get("chart"), st, view.get("chart_error"), owner)
         if view["details"]:
             with st.expander("Details"):
                 st.text("\n".join(f"- {d}" for d in view["details"]))

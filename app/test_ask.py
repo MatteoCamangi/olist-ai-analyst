@@ -179,10 +179,10 @@ def test_model_and_visitor_text_is_plain_text():
     carriers = {name for name, args, kwargs in rec.calls if any(hostile[:30] in a for a in args if isinstance(a, str))}
     assert carriers and carriers <= {"text", "code"}, carriers
     for name, args, kwargs in rec.calls:
-        if name == "header":  # markdown: every markup character of the model's text is escaped
+        if name in ("header", "subheader"):  # markdown: every markup character of the model's text is escaped
             import re
             assert not any(re.search(r"(?<!\\)[<>\[\]*`$]", a) for a in args if isinstance(a, str)), (name, args)
-        elif name in ("markdown", "caption", "success", "warning", "error", "info", "write", "subheader", "title"):
+        elif name in ("markdown", "caption", "success", "warning", "error", "info", "write", "title"):
             assert not any("evil.example" in a or "<img" in a or "<script" in a for a in args if isinstance(a, str)), (name, args)
     assert not any(kwargs.get("unsafe_allow_html") for _, _, kwargs in rec.calls)
     label = ask.plain_label("[x](http://e) **b** `c`")
@@ -341,7 +341,7 @@ def test_app_never_touches_gold_answers_or_hidden_files():
     imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)} | \
                {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert imported <= {"datetime", "hashlib", "json", "os", "re", "signal", "subprocess", "sys", "tempfile", "threading",
-                        "pathlib", "streamlit", "time", "pandas", "logging", "traceback"}, imported
+                        "pathlib", "streamlit", "time", "pandas", "logging", "traceback", "altair"}, imported
 
 
 def test_key_never_appears_in_anything_shown_or_saved():
@@ -381,9 +381,38 @@ def with_chart(chart, case="approved"):
     return ask.build_view(side, trace)
 
 
-def good_chart(kind="bar", n=3):
+def good_chart(kind="bar", n=3, **extra):
     return {"chart_type": kind, "title": "Late rate by state", "unit": "%",
-            "points": [{"label": f"S{i}", "value": 20.5 - i} for i in range(n)]}
+            "points": [{"label": f"S{i}", "value": 20.5 - i} for i in range(n)], **extra}
+
+
+def series_chart(kind, n_series=2, n_cat=3):
+    return {"chart_type": kind, "title": "T", "unit": "orders",
+            "points": [{"label": f"m{c}", "value": 1 + c + k, "series": f"s{k}"} for c in range(n_cat) for k in range(n_series)]}
+
+
+def scatter_chart(n=3):
+    return {"chart_type": "scatter", "title": "T", "unit": "days", "x_unit": "R$",
+            "points": [{"x": i, "y": 2 * i + 1, "label": f"p{i}"} for i in range(n)]}
+
+
+def valid_fixtures():
+    return {"bar": good_chart("bar"), "line": good_chart("line"), "pie": good_chart("pie"),
+            "grouped_bar": series_chart("grouped_bar"), "stacked_bar": series_chart("stacked_bar"), "scatter": scatter_chart()}
+
+
+def spec_of(rec):
+    """(vega-lite spec, rows) of the one altair_chart call in a Recorder."""
+    charts = [c for c in rec.calls if c[0] == "altair_chart"]
+    assert len(charts) == 1, [c[0] for c in rec.calls]
+    d = charts[0][1][0].to_dict()
+    return d, d["datasets"][d["data"]["name"]]
+
+
+def drawn(chart, owner=False):
+    rec = Recorder()
+    ask.render_view(with_chart(chart), rec, owner=owner)
+    return rec
 
 
 def expander_titles(rec):
@@ -397,7 +426,7 @@ def test_answer_first_layout_public_and_owner():
         ask.render_view(view, public)
         ask.render_view(view, owner, owner=True)
         names = [c[0] for c in public.calls]
-        assert names[0] == "header" and "21.41%" in public.calls[0][1][0], "the headline comes first, large"
+        assert names[0] == "subheader" and "21.41%" in public.calls[0][1][0], "the headline comes first, large"
         assert not [n for n in names if n in ("success", "warning", "info", "error")], "no approval badges"
         assert expander_titles(public) == ["Details", "Metric definition and assumptions", "SQL and results", "How this was checked"]
         assert "Full response" not in expander_titles(public) and view["prose"] not in public.strings()
@@ -449,9 +478,18 @@ def test_money_rule_is_in_the_generic_schema_only():
     assert "one decimal" in answer["headline"] and "two decimals for averages and unit prices" in answer["headline"]
     assert "R$ 10,000" in answer["headline"]
     chart = answer["chart_data"]
-    assert set(chart) == {"chart_type", "title", "unit", "points"} and "bar | line" in chart["chart_type"]
-    assert "time series" in chart["chart_type"] and "ranking" in chart["chart_type"] and "own query results" in chart["chart_type"]
-    assert "At most 50" in chart["points"]
+    assert set(chart) == {"chart_type", "title", "unit", "x_unit", "points"}
+    for kind in ("bar", "line", "pie", "grouped_bar", "stacked_bar", "scatter"):
+        assert kind in chart["chart_type"] and kind in ask.CHART_TYPES
+    for wanted in ("rankings", "trends over time", "parts of one whole", "second dimension", "relationship between two measures",
+                   "use only these", "best fits the data", "own query results"):
+        assert wanted in chart["chart_type"], wanted
+    assert "At most 60" in chart["points"] and "300" in chart["points"] and "at most 6" in chart["points"]
+    assert "at most about 140 characters" in answer["headline"] and "single most important figure" in answer["headline"]
+    assert "own short line" in answer["details"] and "cannot prove causes" in answer["details"]
+    assert "anonymised seller IDs" in answer["details"] and "which type you used" in answer["details"]
+    for field in ("headline", "details", "metric_definition"):
+        assert 'never "marts"' in answer[field], field
     import yaml
     assert yaml.safe_load(yaml.safe_dump(ask.ANSWER_SCHEMA)) == ask.ANSWER_SCHEMA
     ans_format = (HERE.parent / "evals" / "ANSWER_FORMAT.md").read_text()
@@ -459,61 +497,134 @@ def test_money_rule_is_in_the_generic_schema_only():
 
 
 def test_chart_validation():
-    assert ask.chart_from(good_chart("bar"))["labels"] == ["S0", "S1", "S2"]
-    assert ask.chart_from(good_chart("line"))["chart_type"] == "line"
-    assert ask.chart_from(good_chart(n=50)) and ask.chart_from(good_chart(n=51)) is None
-    assert ask.chart_from(None) is None and ask.chart_from("x") is None and ask.chart_from({}) is None
-    bad = []
-    bad.append({**good_chart(), "chart_type": "pie"})
-    bad.append({**good_chart(), "points": "many"})
-    bad.append({**good_chart(), "points": [{"label": "a", "value": 1}]})
-    bad.append({**good_chart(), "points": [{"label": "a", "value": "12"}, {"label": "b", "value": 2}]})
-    bad.append({**good_chart(), "points": [{"label": "a", "value": True}, {"label": "b", "value": 2}]})
-    bad.append({**good_chart(), "points": [{"label": "a", "value": float("nan")}, {"label": "b", "value": 2}]})
-    bad.append({**good_chart(), "points": [{"label": 5, "value": 1}, {"label": "b", "value": 2}]})
-    bad.append({**good_chart(), "points": [{"label": "a", "value": 1}, {"label": "a", "value": 2}]})
-    bad.append({**good_chart(), "points": [{"label": "a"}, {"label": "b", "value": 2}]})
-    bad.append({**good_chart(), "points": ["a", "b"]})
-    for chart in bad:
-        assert ask.chart_from(chart) is None, chart
+    for kind, chart in valid_fixtures().items():
+        assert ask.validate_chart(chart) == (ask.chart_from(chart), None) and ask.chart_from(chart)["chart_type"] == kind, kind
+        assert ask._chart_ok(ask.chart_from(chart)), "a cleaned chart passes again (saved examples)"
+    malformed = {
+        "bar": [{**good_chart("bar"), "points": [{"label": "a", "value": "12"}, {"label": "b", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": "a", "value": True}, {"label": "b", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": "a", "value": float("nan")}, {"label": "b", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": "a", "value": 1}, {"label": "a", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": "a_b", "value": 1}, {"label": "a b", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": 5, "value": 1}, {"label": "b", "value": 2}]},
+                {**good_chart("bar"), "points": [{"label": "a", "value": 1, "series": "x"}, {"label": "b", "value": 2}]},
+                {**good_chart("bar"), "points": "many"}, {**good_chart("bar"), "points": ["a", "b"]}, {**good_chart("bar"), "points": [{"label": "a", "value": 1}]}],
+        "line": [{**series_chart("line"), "points": series_chart("line")["points"][:-1] + [{"label": "m9", "value": 1}]},
+                 {**good_chart("line"), "points": [{"label": "a", "value": float("inf")}, {"label": "b", "value": 2}]}],
+        "pie": [{**good_chart("pie"), "points": [{"label": "a", "value": -1}, {"label": "b", "value": 5}]},
+                {**good_chart("pie"), "points": [{"label": "a", "value": 0}, {"label": "b", "value": 0}]}],
+        "grouped_bar": [good_chart("grouped_bar"), series_chart("grouped_bar", n_series=1)],
+        "stacked_bar": [good_chart("stacked_bar"), {**series_chart("stacked_bar"), "points": [{"label": "a", "value": -1, "series": "x"}, {"label": "a", "value": 1, "series": "y"}]}],
+        "scatter": [{**scatter_chart(), "points": [{"x": 1, "y": "2"}, {"x": 2, "y": 3}]}, {**scatter_chart(), "points": [{"x": True, "y": 2}, {"x": 2, "y": 3}]},
+                    {**scatter_chart(), "points": [{"x": 1, "y": float("nan")}, {"x": 2, "y": 3}]}, {**scatter_chart(), "points": [{"x": 1, "y": 2}]}],
+    }
+    for kind, charts in malformed.items():
+        for chart in charts:
+            chart = {**chart, "chart_type": kind} if chart.get("chart_type") != kind else chart
+            assert ask.validate_chart(chart)[0] is None and ask.validate_chart(chart)[1], (kind, chart)
+    for bad in (None, "x", {}, {"chart_type": "donut", "points": good_chart()["points"]}, {**good_chart(), "chart_type": "pie "}):
+        assert ask.validate_chart(bad)[0] is None
     assert ask.chart_from({**good_chart(), "title": "t SECRETVALUE1"}, ("SECRETVALUE1",))["title"] == "t [redacted]"
 
 
-def test_chart_rendering_bar_and_line():
-    for kind, call in (("bar", "bar_chart"), ("line", "line_chart")):
-        view = with_chart(good_chart(kind))
-        assert view["chart"]["chart_type"] == kind
-        rec = Recorder()
-        ask.render_view(view, rec)
-        charts = [c for c in rec.calls if c[0].endswith("_chart")]
-        assert [c[0] for c in charts] == [call], charts
-        frame, kwargs = charts[0][1][0], charts[0][2]
-        assert list(frame["label"]) == ["S0", "S1", "S2"] and list(frame["value"]) == [20.5, 19.5, 18.5]
-        assert kwargs["y_label"] == "%" and kwargs["x"] == "label" and kwargs["y"] == "value"
-        assert (kwargs.get("sort") is False) == (kind == "bar")
-        assert ask.CHART_NOTE in rec.strings(("caption",))
-        names = [c[0] for c in rec.calls]
-        assert names.index("header") < names.index(call) < names.index("expander"), "headline, chart, then the sections"
-    for chart in (None, {"chart_type": "bar"}, good_chart(n=51), {**good_chart(), "points": [{"label": "a", "value": "x"}] * 3}):
-        view = with_chart(chart)
-        rec = Recorder()
-        ask.render_view(view, rec)
-        assert view["chart"] is None and not [c for c in rec.calls if c[0].endswith("_chart")]
-        assert ask.CHART_NOTE not in rec.strings()
-    # a hand-edited saved example with a bad chart is not listed, and a bad chart never reaches st
-    saved = ask.example_from_view("Q?", {**view_of("approved"), "chart": {"chart_type": "bar", "title": "", "unit": "", "labels": ["a"], "values": [1]}})
+def test_chart_limits():
+    assert ask.chart_from(good_chart("bar", n=60)) and ask.chart_from(good_chart("bar", n=61)) is None
+    assert ask.chart_from(series_chart("line", n_series=6, n_cat=60)) and ask.chart_from(series_chart("line", n_series=7)) is None
+    assert ask.chart_from(series_chart("grouped_bar", n_series=6)) and ask.chart_from(series_chart("stacked_bar", n_series=7)) is None
+    assert ask.chart_from(series_chart("line", n_cat=61)) is None
+    assert ask.chart_from(scatter_chart(300)) and ask.chart_from(scatter_chart(301)) is None
+
+
+def test_pie_with_5_slices_and_with_27_slices():
+    five = drawn({**good_chart("pie", n=5), "points": [{"label": f"cat_{i}", "value": 10 - i} for i in range(5)]})
+    spec, rows = spec_of(five)
+    assert spec["mark"]["type"] == "arc" and len(rows) == 5
+    assert rows[0]["slice"] == "Cat 0 (25.0%)" and sum(float(r["slice"].rsplit("(", 1)[1][:-2]) for r in rows) > 99.5, "percentages in the legend"
+    scale = spec["encoding"]["color"]["scale"]
+    assert scale["range"] == ask.PALETTE[:5] and ask.GREY not in scale["range"]
+    assert not [c for c in five.strings(("caption",)) if "grouped" in c]
+    many = {**good_chart("pie"), "points": [{"label": f"slice_{i}", "value": 100 - i} for i in range(27)]}
+    rec = drawn(many)
+    spec, rows = spec_of(rec)
+    assert len(rows) == 9 and rows[-1]["slice"].startswith("Other (19) (")
+    assert spec["encoding"]["color"]["scale"]["range"] == ask.PALETTE[:8] + [ask.GREY]
+    assert 'Slices beyond the 8 largest are grouped into "Other (19)".' in rec.strings(("caption",))
+    assert abs(sum(r["value"] for r in rows) - sum(100 - i for i in range(27))) < 1e-9
+    assert [r["value"] for r in rows[:8]] == sorted([r["value"] for r in rows[:8]], reverse=True)
+
+
+def test_bar_charts_colours_ranking_and_labels():
+    pts = lambda n: [{"label": f"state_{i}", "value": float((i * 7) % n + 1) + i / 1000} for i in range(n)]
+    rec = drawn({**good_chart("bar"), "points": pts(8)})
+    spec, rows = spec_of(rec)
+    enc = spec["encoding"]
+    assert spec["mark"]["type"] == "bar" and enc["y"]["type"] == "nominal" and enc["x"]["type"] == "quantitative", "horizontal"
+    assert [r["value"] for r in rows] == sorted((r["value"] for r in rows), reverse=True), "sorted descending"
+    assert enc["y"]["sort"] == [r["label"] for r in rows] and enc["y"]["axis"]["labelLimit"] == 0, "no truncated labels"
+    assert all(r["label"].startswith("State ") for r in rows), "prettified: underscores to spaces, capitalised"
+    assert [r["colour"] for r in rows] == ask.PALETTE and enc["color"]["scale"] is None, "a different colour per bar, 8 bars"
+    assert enc["x"]["title"] == "%"
+    ten = spec_of(drawn({**good_chart("bar"), "points": pts(10)}))[1]
+    assert [r["colour"] for r in ten] == [ask.PALETTE[i % 8] for i in range(10)]
+    spec27, rows27 = spec_of(drawn({**good_chart("bar"), "points": pts(27)}))
+    assert len(rows27) == 27 and len({r["colour"] for r in rows27}) == 2, "one colour plus the highlight"
+    top = [r for r in rows27 if r["colour"] == ask.PALETTE[0]]
+    assert len(top) == 3 and top == rows27[:3], "the top 3 (largest first) are highlighted"
+    assert spec27["height"] == 26 * 27 + 40
+    names = [c[0] for c in drawn(good_chart("bar")).calls]
+    assert names.index("subheader") < names.index("altair_chart") < names.index("expander"), "headline, chart, then sections"
+    assert ask.CHART_NOTE in drawn(good_chart("bar")).strings(("caption",))
+
+
+def test_line_scatter_and_multi_series_charts():
+    spec, rows = spec_of(drawn(good_chart("line", n=4)))
+    assert spec["mark"]["type"] == "line" and spec["encoding"]["y"]["scale"]["domainMin"] == 0, "axis starts at 0"
+    assert [r["label"] for r in rows] == ["S0", "S1", "S2", "S3"] and spec["encoding"]["x"]["sort"] == ["S0", "S1", "S2", "S3"]
+    neg = {**good_chart("line"), "points": [{"label": "a", "value": -2}, {"label": "b", "value": 3}]}
+    assert "domainMin" not in spec_of(drawn(neg))[0]["encoding"]["y"].get("scale", {}), "a negative range is not forced to 0"
+    for kind in ("line", "grouped_bar", "stacked_bar"):
+        spec, rows = spec_of(drawn(series_chart(kind, n_series=3)))
+        color = spec["encoding"]["color"]
+        assert color["field"] == "series" and color["scale"] == {"domain": ["s0", "s1", "s2"], "range": ask.PALETTE[:3]}, kind
+        assert color["legend"], "a legend for multi-series charts"
+        assert ("xOffset" in spec["encoding"]) == (kind == "grouped_bar"), kind
+    spec, rows = spec_of(drawn(scatter_chart(5)))
+    enc = spec["encoding"]
+    assert spec["mark"]["type"] == "circle" and enc["x"]["type"] == "quantitative" and enc["y"]["type"] == "quantitative"
+    assert enc["y"]["title"] == "days" and enc["x"]["title"] == "R$" and len(rows) == 5
+
+
+def test_each_type_draws_one_chart_and_malformed_draws_none():
+    for kind, chart in valid_fixtures().items():
+        assert spec_of(drawn(chart)), kind
+    for kind, chart in valid_fixtures().items():
+        broken = {**chart, "points": [{"nope": 1}, {"nope": 2}]}
+        for owner in (False, True):
+            rec = drawn(broken, owner=owner)
+            assert not [c for c in rec.calls if c[0] == "altair_chart"], (kind, owner)
+            captions = " ".join(rec.strings(("caption",)))
+            assert ("No chart drawn:" in captions) == owner, "only the owner sees why"
+        assert with_chart(broken)["chart"] is None and with_chart(broken)["chart_error"]
+    for chart in ({"chart_type": "donut"}, "x", good_chart(n=61)):
+        for owner in (False, True):
+            rec = drawn(chart, owner=owner)
+            assert not [c for c in rec.calls if c[0] == "altair_chart"] and ask.CHART_NOTE not in rec.strings()
+    rec = drawn(None, owner=True)
+    assert not [c for c in rec.calls if c[0] == "altair_chart"] and "No chart drawn" not in " ".join(rec.strings())
+    # a hand-edited saved example with a bad chart is not listed
+    saved = ask.example_from_view("Q?", {**view_of("approved"), "chart": {"chart_type": "bar", "title": "", "unit": "", "points": [{"label": "a", "value": 1}]}})
     with tempfile.TemporaryDirectory() as tmp:
         ask.save_example(saved, tmp)
         assert ask.load_examples(tmp) == []
     rec = Recorder()
-    ask.draw_chart({"chart_type": "bar", "labels": ["a"], "values": [1], "title": "", "unit": ""}, rec)
+    ask.draw_chart({"chart_type": "bar", "points": []}, rec)
     assert not rec.calls
 
 
 def test_chart_labels_are_plain_strings_and_key_is_redacted():
     hostile = "<img src=x> [a](https://evil.example) **b**"
     chart = {"chart_type": "bar", "title": f"{hostile} {KEY}", "unit": "%",
-             "points": [{"label": hostile, "value": 1}, {"label": f"k {KEY}", "value": 2}]}
+             "points": [{"label": hostile, "value": 5}, {"label": f"k {KEY}", "value": 2}]}
     side, trace = copy.deepcopy(CASES["approved"]["side"]), CASES["approved"]["trace"]
     head, block = side["shipped_response"].rsplit("```json", 1)
     envelope = json.loads(block.rsplit("```", 1)[0])
@@ -523,9 +634,9 @@ def test_chart_labels_are_plain_strings_and_key_is_redacted():
     assert KEY not in json.dumps(view)
     rec = Recorder()
     ask.render_view(view, rec)
-    frame = [c for c in rec.calls if c[0] == "bar_chart"][0][1][0]
-    assert list(frame["label"])[0] == hostile and all(isinstance(x, str) for x in frame["label"]), "labels stay strings, not markup"
-    assert not [s for s in rec.strings() if KEY in s]
+    rows = spec_of(rec)[1]
+    assert rows[0]["label"] == ask.pretty(hostile) and all(isinstance(r["label"], str) for r in rows), "labels stay plain strings"
+    assert not [s for s in rec.strings() if KEY in s] and KEY not in json.dumps(spec_of(rec)[0])
 
 
 def test_headline_is_shown_as_typed():
