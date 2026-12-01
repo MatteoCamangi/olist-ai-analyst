@@ -50,6 +50,7 @@ CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMR
 # The descriptions below are instructions to the model (the app's own text; the eval path never uses this schema).
 # The money rule is about text fields only: chart values stay plain numbers.
 MAX_CHARTS = 3
+MAX_CAVEAT = 200
 MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands separators; no decimals for totals above '
               'R$ 10,000; two decimals for averages and unit prices). Percentages have one decimal. Never write a money '
               'amount without the currency.')
@@ -96,6 +97,11 @@ ANSWER_SCHEMA = {
                     "IDs. If the chart type you used differs from what the user asked for, say which type you used. "
                     + CORRELATION_RULE + " " + MONEY_RULE + " " + PLAIN_NAMES + " " + DATASET_RULE),
         "metric_definition": "string. " + MONEY_RULE + " " + DATASET_RULE,
+        "caveat": ("string, at most 200 characters: one short plain sentence, shown under the headline. Fill it "
+                   "whenever the answer could be over-read: always for correlations and associations (\"correlation "
+                   "does not prove cause\" plus one possible other factor), for why questions (the data shows what "
+                   "happened, not why), for comparisons between groups of very different size, and when a period is "
+                   "partial. Leave it empty for simple counts and totals."),
         "charts": [CHART],
     },
 }
@@ -104,17 +110,18 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
+HOW_IT_WORKS = ("How it works: an analyst agent writes and runs the SQL, a reviewer agent checks the answer, anything the "
+                "reviewer is not happy with gets one retry, and then a person takes over.")
+README_URL = "https://github.com/MatteoCamangi/olist-ai-analyst#readme"
+AI_CAPTION = "AI-generated, can be wrong"
+LABEL_CHARS = 40
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
 # delivered order was placed 2018-08-29; docs/metrics.md and docs/data_notes.md: no refund, return, cost or commission data.
-DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 "
-             "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
-             "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
-             "about margins or profitability can't be answered. Live questions are limited each day; the saved examples "
-             "are always available.")
+DATA_NOTE = ("About the data: about 100,000 orders from a Brazilian marketplace, mostly 2017 and 2018 (delivered orders "
+             "through August 2018). No cost or profit data, so margins and profitability can't be answered. Live "
+             "questions are limited each day; saved examples are always available.")
 OWNER_WARNING = "Save only questions you wrote yourself; never copy a question from the eval files."
-INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
-         "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
-         "retry and then goes to a person.")
+INTRO = "Ask a business question about Brazilian e-commerce data in plain English."
 STATUSES = ("approved", "approved_after_retry", "needs_human_review", "analyst_failed")
 FAILED_BADGE = ("error", "The analyst could not answer this question")  # the only badge left: no "approved" badges
 CHART_NOTE = "Chart drawn from the analyst's query results"
@@ -518,6 +525,7 @@ def build_view(side, trace, secrets=()):
               "tool_calls": _count(a_tok.get("tool_calls"))}
     total_in, total_out = tokens["analyst_in"] + tokens["reviewer_in"], tokens["analyst_out"] + tokens["reviewer_out"]
     return {
+        "caveat": c(answer.get("caveat") if isinstance(answer.get("caveat"), str) else "", 4000)[:MAX_CAVEAT].strip(),
         "status": status, "badge": list(FAILED_BADGE) if status == "analyst_failed" else None,
         "charts": charts, "chart": chart, "chart_error": chart_error,
         "prose": c(prose), "headline": c(answer.get("headline"), 600), "details": strings(answer.get("details")),
@@ -730,6 +738,8 @@ def _valid_view(view):
         return False
     if view.get("chart_error") is not None and not isinstance(view["chart_error"], str):
         return False
+    if not isinstance(view.get("caveat", ""), str):
+        return False
     charts = view.get("charts", [])
     if not (isinstance(charts, list) and len(charts) <= MAX_CHARTS and all(
             isinstance(c, dict) and (c.get("chart") is None or _chart_ok(c["chart"]))
@@ -756,15 +766,20 @@ def load_examples(folder=None):
         except (OSError, ValueError):
             continue
         if isinstance(data, dict) and isinstance(data.get("question"), str) and _valid_view(data.get("view")):
-            examples.append({"question": clean(data["question"], limit=300), "view": data["view"]})
+            question = clean(data["question"], limit=300)
+            label = data.get("label") if isinstance(data.get("label"), str) else ""
+            examples.append({"question": question, "view": data["view"],
+                             "label": clean(label.strip() or question, limit=10_000)[:LABEL_CHARS]})
     return examples
 
 
-def example_from_view(question, view, secrets=(), now=None):
-    """What is saved: the question, the cleaned view and the time. No raw API payloads, no trace events."""
+def example_from_view(question, view, secrets=(), now=None, label=None):
+    """What is saved: the question, a short button label (default: the first 40 characters of the question), the cleaned
+    view and the time. No raw API payloads, no trace events."""
     now = now or dt.datetime.now(dt.timezone.utc)
-    return {"version": 1, "saved_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
-            "question": clean(question, secrets, OWNER_MAX_QUESTION_CHARS), "view": view}
+    question = clean(question, secrets, OWNER_MAX_QUESTION_CHARS)
+    label = clean((label or "").strip() or question, secrets, 10_000)[:LABEL_CHARS]
+    return {"version": 1, "saved_at": now.strftime("%Y-%m-%dT%H:%M:%SZ"), "question": question, "label": label, "view": view}
 
 
 def slugify(question):
@@ -808,6 +823,8 @@ def render_view(view, st, owner=False):
             st.text(view["reason"])
         elif view["headline"]:
             st.subheader(md_plain(view["headline"]))
+            if view.get("caveat"):
+                st.caption(md_plain(view["caveat"], MAX_CAVEAT))  # a neutral line, shown as typed
         charts = view["charts"] if "charts" in view else \
             [{"chart": view.get("chart"), "error": view.get("chart_error")}]  # a saved example from before "charts"
         for i, c in enumerate(charts[:MAX_CHARTS]):
@@ -884,7 +901,7 @@ def progress_display(st):
 def main():
     import streamlit as st
 
-    st.set_page_config(page_title="Ask the AI analyst")
+    st.set_page_config(page_title="Ask the AI analyst", layout="wide")
     mode = demo_mode(os.environ)
     owner = mode == "owner"
 
@@ -896,27 +913,27 @@ def main():
     st.title("Ask the AI analyst")
     st.write(INTRO)
     st.caption(DATA_NOTE)
-    st.info(NOTICE)
-    if owner:
-        st.warning(OWNER_WARNING)
 
     examples = load_examples()
-    if examples:
-        st.subheader("Saved examples")
-        st.caption("Instant and free: these are saved results, not live runs.")
-        for i, ex in enumerate(examples):
-            if st.button(plain_label(ex["question"]), key=f"example_{i}"):
-                st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
-                st.session_state.pop("message", None)
-                st.session_state.pop("failure", None)
+    left, right = st.columns([2, 1])  # the question box comes first in the page, so it is first when the columns stack
+    with left:
+        question = st.text_area("Your question about the Olist data", key="question", height=100,
+                                max_chars=OWNER_MAX_QUESTION_CHARS if owner else MAX_QUESTION_CHARS)
+        ask_col, left_col = st.columns([1, 3], vertical_alignment="center")
+        asked = ask_col.button("Ask live", type="primary")
+        if not owner:
+            left_col.caption(f"Live questions left in this session: {max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))}. "
+                             f"Left today for everyone: {shared_state['daily'].remaining()}.")
+    with right:
+        if examples:
+            st.subheader("Try an example")
+            for i, ex in enumerate(examples):
+                if st.button(plain_label(ex["label"]), key=f"example_{i}", help="A saved result, not a live run", width="stretch"):
+                    st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
+                    st.session_state.pop("message", None)
+                    st.session_state.pop("failure", None)
 
-    st.subheader("Ask your own question")
-    question = st.text_area("Your question about the Olist data", key="question", height=100,
-                            max_chars=OWNER_MAX_QUESTION_CHARS if owner else MAX_QUESTION_CHARS)
-    if not owner:
-        st.caption(f"Live questions left in this session: {max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))}. "
-                   f"Left today for everyone: {shared_state['daily'].remaining()}.")
-    if st.button("Ask live", type="primary"):
+    if asked:
         on_progress, finish = progress_display(st)
         outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
                              shared_state["lock"], on_progress=on_progress)
@@ -937,19 +954,27 @@ def main():
         st.divider()
         st.markdown("**Question**")
         st.text(shown["question"])
+        st.caption(AI_CAPTION)
         try:
             render_view(shown["view"], st, owner=owner)
         except Exception as exc:  # a result that cannot be drawn must not hide the owner's Save button
             st.warning("This result could not be displayed." + (f" ({type(exc).__name__} at {_raised_at(exc)})" if owner else ""))
         if owner and shown["live"]:
-            if st.button("Save as example"):
+            label = st.text_input("Label for the button of this example", value=clean(shown["question"], limit=10_000)[:LABEL_CHARS],
+                                  max_chars=LABEL_CHARS, key=f"label_{slugify(shown['question'])}")
+            if st.button("Save as example", help=OWNER_WARNING):
                 try:
-                    path = save_example(example_from_view(shown["question"], shown["view"], (os.environ.get(KEY_ENV),)))
+                    path = save_example(example_from_view(shown["question"], shown["view"], (os.environ.get(KEY_ENV),), label=label))
                     st.success(f"Saved as demos/{path.name}")
                 except FileExistsError:
                     st.warning("This question is already saved.")
                 except (OSError, ValueError):
                     st.warning("Could not save the example.")
+
+    with st.expander("About this demo"):
+        st.write(HOW_IT_WORKS)
+        st.write(NOTICE)
+        st.markdown(f"[Read the README]({README_URL})")
 
 
 if __name__ == "__main__":

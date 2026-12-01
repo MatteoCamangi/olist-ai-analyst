@@ -315,7 +315,7 @@ def test_owner_save_writes_only_the_view():
         example = ask.example_from_view("Which state is slowest?", view_of("retry"), (KEY,))
         path = ask.save_example(example, tmp)
         data = json.loads(path.read_text())
-        assert set(data) == {"version", "saved_at", "question", "view"} and path.parent == Path(tmp)
+        assert set(data) == {"version", "saved_at", "question", "label", "view"} and path.parent == Path(tmp)
         for raw in ("attempts", "handoff", "shipped_response", "events", "config", "messages", "headers"):
             assert raw not in data["view"] and raw not in data, raw
         assert {"status", "headline", "metric_definition", "assumptions", "sql", "reviewer", "tokens", "cost_usd"} <= set(data["view"])
@@ -1265,6 +1265,195 @@ def test_odd_chart_data_from_the_model_never_breaks_the_result():
     assert pub["kind"] == "error" and pub["message"] == ask.MSG_FAILED and "failure" not in pub
 
 
+# -- page layout, saved-example labels and the caveat -----------------------------------------------------------
+
+def flat(block):
+    """Every element under a block in page order, as (type, text)."""
+    out = []
+    for key in sorted(block.children):
+        e = block.children[key]
+        if getattr(e, "children", None) and e.type not in ("button",):
+            out.append((e.type, getattr(e, "label", None)))
+            out += flat(e)
+        else:
+            out.append((e.type, getattr(e, "label", None) if e.type == "button" else getattr(e, "value", None)))
+    return out
+
+
+@contextlib.contextmanager
+def demos_in(folder):
+    """The app's demos/ folder pointed at a temporary one (the real folder holds the owner's own saved examples)."""
+    saved, ask.DEMOS = ask.DEMOS, Path(folder)
+    try:
+        yield
+    finally:
+        ask.DEMOS = saved
+
+
+def wrapped_main(extra=""):
+    path = Path(_TMP.name) / f"main_wrap_{abs(hash(extra))}.py"
+    path.write_text(f"import sys\nsys.path.insert(0, {str(HERE)!r})\nimport ask\n{extra}\nask.main()\n")
+    from streamlit.testing.v1 import AppTest
+    return AppTest.from_file(str(path), default_timeout=60)
+
+
+def write_examples(folder):
+    folder = Path(folder)
+    ask.save_example(ask.example_from_view("Which state has the slowest deliveries overall in the whole data?", view_of("approved"), label="Slowest state"), folder)
+    ask.save_example(ask.example_from_view("What share of delivered orders arrived late, by customer state and month?", view_of("approved")), folder)
+    old = ask.example_from_view("An old file saved before labels existed, with a long question text", view_of("approved"))
+    del old["label"]
+    ask.save_example(old, folder)
+
+
+def test_page_order_wide_layout_and_no_banner():
+    assert 'layout="wide"' in (HERE / "ask.py").read_text()
+    for mode in (None, "owner"):
+        with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            write_examples(tmp)
+            at = wrapped_main().run()
+            assert not at.exception
+            types = flat(at.main)
+            names = [t for t, _ in types]
+            texts = [str(v) for _, v in types]
+            pos = lambda pred: next(i for i, (t, v) in enumerate(types) if pred(t, str(v)))
+            title, intro = pos(lambda t, v: t == "title"), pos(lambda t, v: v == ask.INTRO)
+            note = pos(lambda t, v: v == ask.DATA_NOTE)
+            box, ask_live = pos(lambda t, v: t == "text_area"), pos(lambda t, v: t == "button" and v == "Ask live")
+            heading = pos(lambda t, v: v == "Try an example")
+            first_example = pos(lambda t, v: t == "button" and v == "Slowest state")
+            assert title < intro < note < box < ask_live < heading < first_example, "note, then box, then examples"
+            assert texts[intro] == "Ask a business question about Brazilian e-commerce data in plain English."
+            assert not at.info and not [w for w in at.warning], "no banner of any colour"
+            assert ask.OWNER_WARNING not in "\n".join(texts) and ask.NOTICE not in "\n".join(str(n) for t, n in types if t != "markdown")
+            assert names[-1] == "markdown" and types[names.index("expander")][1] == "About this demo" and names.index("expander") > first_example
+            # the box and the button are in the first column, the examples in the second; the answer comes after both
+            columns = [e for e in at.main.children.values() if e.type == "flex_container"][0]
+            left, right = [columns.children[k] for k in sorted(columns.children)][:2]
+            assert [t for t, _ in flat(left)][0] == "text_area" and "Ask live" in [v for _, v in flat(left)]
+            assert "Try an example" in [v for _, v in flat(right)] and "Ask live" not in [v for _, v in flat(right)]
+            # the remaining-questions line sits beside the button, public mode only, with no mention of cost
+            left_text = " ".join(str(v) for _, v in flat(left))
+            assert ("Live questions left in this session" in left_text) == (mode is None) and "cost" not in left_text.lower() and "$" not in left_text
+            at.button[[b.label for b in at.button].index("Slowest state")].click().run()
+            top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
+            kinds = [t for t, _ in top]
+            assert ("markdown", "**Question**") in top, "the answer area is outside the columns, at full width"
+            assert kinds.index("flex_container") < top.index(("markdown", "**Question**")) < kinds.index("expander")
+
+
+def test_example_buttons_with_and_without_a_label():
+    with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
+        write_examples(tmp)
+        loaded = {e["label"] for e in ask.load_examples(tmp)}
+        assert loaded == {"Slowest state", "What share of delivered orders arrived l", "An old file saved before labels existed,"}
+        assert all(len(l) <= 40 for l in loaded)
+        at = wrapped_main().run()
+        labels = [b.label for b in at.button]
+        assert "Slowest state" in labels and "What share of delivered orders arrived l" in labels
+        assert "An old file saved before labels existed," in labels, "an old file without a label still loads"
+        [b for b in at.button if b.label == "Slowest state"][0].click().run()
+        text = screen_text(at)
+        assert "Which state has the slowest deliveries overall in the whole data?" in text, "the full question"
+        assert "21.41%" in text and not at.exception, "and the saved answer"
+        assert ask.AI_CAPTION in [c.value for c in at.caption]
+        # a label that is not a string, or empty, falls back to the question
+        data = json.loads(next(Path(tmp).glob("which-state*.json")).read_text())
+        data["label"] = 5
+        (Path(tmp) / "odd.json").write_text(json.dumps(data))
+        assert "Which state has the slowest deliveries ove"[:40] in {e["label"] for e in ask.load_examples(tmp)}
+        assert ask.example_from_view("Q " * 40, view_of("approved"))["label"] == ("Q " * 40)[:40]
+        assert ask.example_from_view("Q?", view_of("approved"), label="  My label ")["label"] == "My label"
+        assert len(ask.example_from_view("Q?", view_of("approved"), label="x" * 100)["label"]) == 40
+
+
+def test_ai_caption_expander_and_owner_save_label_and_tooltip():
+    for mode in (None, "owner"):
+        with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
+            at = ui_run(mode, "approved", [good_chart("bar")])
+            assert not at.exception
+            captions = [c.value for c in at.caption]
+            assert captions.count(ask.AI_CAPTION) == 1, "one caption with the answer"
+            order = [str(v) for _, v in flat(at.main)]
+            assert order.index("**Question**") < order.index(ask.AI_CAPTION) < order.index("21.41%") if "21.41%" in order else True
+            expander = at.expander[-1]
+            assert expander.label == "About this demo" and expander.proto.expanded is False, "collapsed at the bottom"
+            body = "\n".join(str(getattr(e, "value", "")) for e in expander.markdown)
+            for wanted in (ask.HOW_IT_WORKS, ask.NOTICE, f"[Read the README]({ask.README_URL})"):
+                assert wanted in body, wanted
+            for wanted in ("writes and runs the SQL", "reviewer agent checks the answer", "one retry", "a person takes over",
+                           "not graded", "AI model and can be wrong"):
+                assert wanted in body, wanted
+            assert ask.README_URL.endswith("#readme") and ask.README_URL.startswith("https://github.com/")
+            if mode is None:
+                assert not save_buttons(at) and not at.text_input, "public mode: no label box, no Save"
+                continue
+            assert len(save_buttons(at)) == 1 and save_buttons(at)[0].proto.help == ask.OWNER_WARNING
+            assert not at.warning and not at.info, "the owner message is a tooltip, not a banner"
+            box = at.text_input[0]
+            assert box.value == "Which state is slowest?"[:40] and box.proto.max_chars == 40
+            with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=KEY):
+                box.input("Slowest state").run()
+                save_buttons(at)[0].click().run()
+            assert not at.exception
+            saved = json.loads(next(Path(tmp).glob("*.json")).read_text())
+            assert saved["label"] == "Slowest state" and saved["question"] == "Which state is slowest?" and ask._valid_view(saved["view"])
+
+
+def with_caveat(caveat, charts=None):
+    side = copy.deepcopy(CASES["approved"]["side"])
+    head, block = side["shipped_response"].rsplit("```json", 1)
+    envelope = json.loads(block.rsplit("```", 1)[0])
+    if caveat is not None:
+        envelope["answer"]["caveat"] = caveat
+    if charts is not None:
+        envelope["answer"]["charts"] = charts
+    side["shipped_response"] = head + "```json\n" + json.dumps(envelope) + "\n```"
+    return ask.build_view(side, CASES["approved"]["trace"])
+
+
+def test_caveat_under_the_headline_in_both_modes():
+    text = "Correlation does not prove cause: delivery speed may also track the region."
+    for owner in (False, True):
+        rec = Recorder()
+        ask.render_view(with_caveat(text, [good_chart("bar")]), rec, owner=owner)
+        names = [c[0] for c in rec.calls]
+        assert names[0] == "subheader" and names[1] == "caption" and rec.calls[1][1][0] == ask.md_plain(text), owner
+        assert names.index("caption") < names.index("altair_chart") < names.index("expander"), "caption, then the chart"
+        assert not [n for n in names if n in ("warning", "info", "error", "success")], "a neutral caption, not a banner"
+    # missing, empty, blank or not a string: nothing is shown
+    for missing in (None, "", "   ", 5, ["x"], {"a": 1}):
+        view = with_caveat(missing)
+        assert view["caveat"] == ""
+        rec = Recorder()
+        ask.render_view(view, rec)
+        assert [c[0] for c in rec.calls][:2] == ["subheader", "expander"], missing
+    # over-length text is cut at 200 characters
+    long = with_caveat("x" * 500)
+    assert len(long["caveat"]) == 200 and len(with_caveat("y" * 200)["caveat"]) == 200 and with_caveat("z" * 201)["caveat"] == "z" * 200
+    # HTML and markdown are shown as text
+    hostile = "<b>bold</b> <img src=x onerror=alert(1)> [click](https://evil.example) **x** $a$"
+    rec = Recorder()
+    ask.render_view(with_caveat(hostile), rec)
+    shown = rec.calls[1][1][0]
+    assert not re.search(r"(?<!\\)[<>\[\]*$]", shown) and "evil.example" in shown, shown
+    # the key is redacted, saved examples without a caveat still load, a bad caveat in a saved file is refused
+    side = copy.deepcopy(CASES["approved"]["side"])
+    side["shipped_response"] = side["shipped_response"].replace('"headline"', f'"caveat": "key {KEY}", "headline"')
+    assert KEY not in json.dumps(ask.build_view(side, CASES["approved"]["trace"], (KEY,)))
+    legacy = {k: v for k, v in view_of("approved").items() if k != "caveat"}
+    assert ask._valid_view(legacy) and not ask._valid_view({**legacy, "caveat": 5})
+    rec = Recorder()
+    ask.render_view(legacy, rec)
+    assert [c[0] for c in rec.calls][:2] == ["subheader", "expander"]
+    props = ask.ANSWER_SCHEMA["answer"]["caveat"]
+    for wanted in ("at most 200 characters", "one short plain sentence", "correlation does not prove cause", "possible other factor",
+                   "why questions", "not why", "very different size", "partial", "Leave it empty for simple counts and totals"):
+        assert wanted in props, wanted
+    assert "state the coefficient" in ask.ANSWER_SCHEMA["answer"]["details"], "the correlation instructions stay in the details"
+
+
+
 # -- the screen itself (Streamlit's own test runner, no browser) ----------------------------------------------
 
 def app_test(mode=None):
@@ -1293,6 +1482,10 @@ def screen_text(at):
     return "\n".join(out)
 
 
+def ask_button(at):
+    return [b for b in at.button if b.label == "Ask live"][0]
+
+
 def test_screen_public_and_owner():
     with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
         at = app_test().run()
@@ -1301,12 +1494,12 @@ def test_screen_public_and_owner():
         assert "Ask the AI analyst" in text and "not graded" in text and "AI model" in text
         assert "Save only questions you wrote yourself" not in text, "owner warning must not show in public mode"
         assert [b for b in at.button if b.label == "Ask live"] and not any("$0.15" in b.label for b in at.button)
-        assert at.button[-1].proto.type == "primary"
+        assert ask_button(at).proto.type == "primary"
         assert at.text_area[0].max_chars == 300
-        at.button[-1].click().run()  # ask with an empty question
+        ask_button(at).click().run()  # ask with an empty question
         assert "Please type a question first." in screen_text(at)
         at.text_area[0].input("A real question").run()
-        at.button[-1].click().run()  # no API key: refused politely, nothing is run
+        ask_button(at).click().run()  # no API key: refused politely, nothing is run
         assert ask.MSG_NO_KEY in screen_text(at) and not at.exception
         at.session_state["shown"] = {"question": "Q", "view": view_of("approved"), "live": True}
         at.run()
@@ -1316,7 +1509,7 @@ def test_screen_public_and_owner():
         assert not [b for b in at.button if b.label == "Save as example"], "public mode cannot save examples"
     with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=None):
         at = app_test().run()
-        assert not at.exception and ask.OWNER_WARNING in screen_text(at) and at.text_area[0].max_chars == ask.OWNER_MAX_QUESTION_CHARS
+        assert not at.exception and ask.OWNER_WARNING not in screen_text(at) and at.text_area[0].max_chars == ask.OWNER_MAX_QUESTION_CHARS
         assert not [b for b in at.button if b.label == "Save as example"]
         at.session_state["shown"] = {"question": "Q", "view": view_of("approved"), "live": True}
         at.run()
@@ -1329,14 +1522,13 @@ def test_data_note_in_both_modes():
         with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
             at = app_test().run()
             assert not at.exception
-            captions = [str(c.value) for c in at.caption]
-            assert ask.DATA_NOTE in captions, mode
-            assert captions.index(ask.DATA_NOTE) == 0, "right under the intro sentence"
+            assert ask.DATA_NOTE in [str(c.value) for c in at.caption], mode
     note = ask.DATA_NOTE
-    for wanted in ("About the data", "about 100,000 orders", "mostly 2017 and 2018", "September 2016", "October 2018",
-                   "August 2018", "no cost or profit data", "margins or profitability", "saved examples are always available"):
+    for wanted in ("About the data", "about 100,000 orders", "Brazilian marketplace", "mostly 2017 and 2018",
+                   "delivered orders through August 2018", "No cost or profit data", "margins and profitability can't be answered",
+                   "saved examples are always available"):
         assert wanted in note, wanted
-    assert not re.search(r"\d+ (live )?questions|\$|R\$|price", note), "no daily number and no prices"
+    assert not re.search(r"\d+ (live )?questions|\$|R\$|price|cost\b(?! or)", note), "no daily number, no prices"
 
 
 def test_clicking_a_saved_example_needs_no_key_and_no_run():
