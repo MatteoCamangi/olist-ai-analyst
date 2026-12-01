@@ -919,6 +919,13 @@ def render_view(view, st, owner=False):
                    f"million input / output tokens, as of {PRICE_DATE}), with no cache discounts.")
 
 
+def open_saved(session, example):
+    """Button callback: runs before the page is drawn, so the page already knows an answer is on screen."""
+    session["shown"] = {"question": example["question"], "view": example["view"], "live": False}
+    session.pop("message", None)
+    session.pop("failure", None)
+
+
 def show_failure(failure, st):
     with st.expander("Failure details"):
         st.text(failure_text(failure))
@@ -967,32 +974,23 @@ def main():
     examples = load_examples()
     left, right = st.columns([2, 1])  # the question box comes first in the page, so it is first when the columns stack
     with left:
-        question = st.text_area("Your question about the Olist data", key="question", height=100,
+        question = st.text_area("Your question about the Olist data", key="question", height=68,  # about 2 rows
                                 max_chars=OWNER_MAX_QUESTION_CHARS if owner else MAX_QUESTION_CHARS)
         ask_col, left_col = st.columns([1, 3], vertical_alignment="center")
         asked = ask_col.button("Ask live", type="primary")
         counter = left_col.empty()  # filled after the run below, so it already shows the question just used
-        status_slot = st.container()  # the progress box of a live run appears here, right under the button
+        status_slot = st.empty()  # the progress box of a live run appears here, right under the button, and is removed after
         if not owner:
             st.caption(LIMITS_NOTE)
         st.caption(NOTICE_LINKED)
     with right:
-        if examples:
-            st.subheader("Saved questions")
-            st.caption("Click one to see the saved answer instantly.")
-            st.markdown(SAVED_QUESTION_CSS, unsafe_allow_html=True)
-            for i, ex in enumerate(examples):
-                if st.button(plain_label(ex["label"]), key=f"example_{i}",
-                             help=md_plain(ex["question"], OWNER_MAX_QUESTION_CHARS), width="stretch"):
-                    st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
-                    st.session_state.pop("message", None)
-                    st.session_state.pop("failure", None)
+        saved_slot = st.container()  # filled below, once it is known whether an answer is on screen
 
     if asked:
-        on_progress, finish = progress_display(status_slot)
+        on_progress, _ = progress_display(status_slot.container())
         outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
                              shared_state["lock"], on_progress=on_progress)
-        finish(outcome["kind"] == "ok")
+        status_slot.empty()  # the progress box only lives while the run does
         st.session_state["failure"] = outcome.get("failure") if owner else None
         if outcome["kind"] == "ok":
             st.session_state["shown"] = {"question": question.strip(), "view": outcome["view"], "live": True}
@@ -1007,11 +1005,21 @@ def main():
     if owner and st.session_state.get("failure"):
         show_failure(st.session_state["failure"], st)
     shown = st.session_state.get("shown")
+    with saved_slot:
+        if examples:
+            # before an answer the saved questions are open on the page; with an answer on screen they fold into an
+            # expander, so the answer stays close under the Ask live button
+            holder = st.expander("Saved questions", expanded=False) if shown else st.container()
+            with holder:
+                if not shown:
+                    st.subheader("Saved questions")
+                st.caption("Click one to see the saved answer instantly.")
+                st.markdown(SAVED_QUESTION_CSS, unsafe_allow_html=True)
+                for i, ex in enumerate(examples):
+                    st.button(plain_label(ex["label"]), key=f"example_{i}", help=md_plain(ex["question"], OWNER_MAX_QUESTION_CHARS),
+                              width="stretch", on_click=open_saved, args=(st.session_state, ex))
     if shown:
-        st.divider()
-        st.markdown("**Question**")
-        st.text(shown["question"])
-        st.caption(AI_CAPTION)
+        st.caption(f"{md_plain(shown['question'], OWNER_MAX_QUESTION_CHARS)}  ·  {AI_CAPTION}")
         try:
             render_view(shown["view"], st, owner=owner)
         except Exception as exc:  # a result that cannot be drawn must not hide the owner's Save button

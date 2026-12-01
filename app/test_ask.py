@@ -1421,8 +1421,34 @@ def test_page_order_wide_layout_and_no_banner():
             at.button[[b.label for b in at.button].index("Slowest state")].click().run()
             top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
             kinds = [t for t, _ in top]
-            assert ("markdown", "**Question**") in top, "the answer area is outside the columns, at full width"
-            assert kinds.index("flex_container") < top.index(("markdown", "**Question**"))
+            assert ("markdown", "**Question**") not in top and "divider" not in kinds, "no Question heading, no divider"
+            cols = kinds.index("flex_container")
+            caption = next(i for i, (t, v) in enumerate(top) if t == "caption" and str(v).endswith(ask.AI_CAPTION))
+            assert cols < caption and kinds[caption + 1] == "subheader", "the answer area is outside the columns; the headline follows the question line"
+            assert "Which state has the slowest deliveries overall in the whole data?" in top[caption][1]
+
+
+def test_saved_questions_fold_into_an_expander_once_an_answer_is_shown():
+    with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
+        write_examples(tmp)
+        at = wrapped_main().run()
+        # before any answer: open on the page, heading and buttons visible, no expander
+        assert "Saved questions" in [s_.value for s_ in at.subheader] and "Saved questions" not in [e.label for e in at.expander]
+        assert len([b for b in at.button if b.key and b.key.startswith("example_")]) == 3
+        assert "height=68" in (HERE / "ask.py").read_text() and "height=100" not in (HERE / "ask.py").read_text(), "about 2 rows"
+        [b for b in at.button if b.label == "Slowest state"][0].click().run()
+        assert not at.exception
+        # with an answer: the same full-text buttons inside a collapsed expander, the heading is gone
+        box = [e for e in at.expander if e.label == "Saved questions"]
+        assert len(box) == 1 and box[0].proto.expanded is False
+        assert "Saved questions" not in [s_.value for s_ in at.subheader]
+        inside = [b for b in box[0].button]
+        assert len(inside) == 3 and ask.plain_label(LONG_QUESTION) in [b.label for b in inside]
+        # clicking another saved question inside the expander still shows its answer at once
+        [b for b in box[0].button if b.label == ask.plain_label("What share of delivered orders arrived late, by customer state and month?")][0].click().run()
+        assert not at.exception and any("What share of delivered orders arrived late" in c.value and c.value.endswith(ask.AI_CAPTION) for c in at.caption)
+        assert "21.41%" in screen_text(at)
+        assert [e.proto.expanded for e in at.expander if e.label == "Saved questions"] == [False]
 
 
 def test_example_buttons_with_and_without_a_label():
@@ -1440,7 +1466,7 @@ def test_example_buttons_with_and_without_a_label():
         text = screen_text(at)
         assert "Which state has the slowest deliveries overall in the whole data?" in text, "the full question"
         assert "21.41%" in text and not at.exception, "and the saved answer"
-        assert ask.AI_CAPTION in [c.value for c in at.caption]
+        assert [c.value for c in at.caption if c.value.endswith(ask.AI_CAPTION)]
         # a label that is not a string, or blank, falls back to the full question
         data = json.loads(next(Path(tmp).glob("which-state*.json")).read_text())
         for odd in (5, "", "   ", None):
@@ -1500,13 +1526,13 @@ def test_limits_note_counter_and_status_next_to_the_button():
         inside = flat(left)
         kinds = [t for t, _ in inside]
         order = [(t, str(v)) for t, v in inside]
-        assert "status" in kinds, "the status block is in the left column"
+        assert "status" not in kinds and not public.status, "the progress box is gone once the run has finished"
+        assert "empty" in kinds, "its slot is in the left column, right under the button"
         ask_at = order.index(("button", "Ask live"))
-        status_at = kinds.index("status")
+        status_at = kinds.index("empty")
         limits_at = [v for _, v in order].index(ask.LIMITS_NOTE)
         notice_at = [v for _, v in order].index(ask.NOTICE_LINKED)
         assert ask_at < status_at < limits_at < notice_at
-        assert [s_.label for s_ in public.status] == ["Done"] if hasattr(public, "status") else True
         assert "everyone" not in screen_text(public) and "today" not in screen_text(public).lower()
         # the counter goes down with each live question; at zero a visitor gets the existing session message
         with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=KEY):
@@ -1529,9 +1555,10 @@ def test_ai_caption_notice_and_owner_save_label_and_tooltip():
             at = ui_run(mode, "approved", [good_chart("bar")])
             assert not at.exception
             captions = [c.value for c in at.caption]
-            assert captions.count(ask.AI_CAPTION) == 1, "one caption with the answer"
-            order = [str(v) for _, v in flat(at.main)]
-            assert order.index("**Question**") < order.index(ask.AI_CAPTION) < order.index("21.41%") if "21.41%" in order else True
+            assert len([c for c in captions if c.endswith(ask.AI_CAPTION)]) == 1, "one question line with the caption, per answer"
+            qline = [c for c in captions if c.endswith(ask.AI_CAPTION)][0]
+            assert qline == f"{ask.md_plain('Which state is slowest?')}  ·  {ask.AI_CAPTION}"
+            assert "**Question**" not in [str(m.value) for m in at.markdown] and not at.divider
             assert "About this demo" not in [e.label for e in at.expander], "the About this demo expander is gone"
             assert ask.NOTICE_LINKED in captions and "not graded" in ask.NOTICE_LINKED and "AI model and can be wrong" in ask.NOTICE_LINKED
             assert f"[README]({ask.README_URL})" in ask.NOTICE_LINKED and ask.README_URL.startswith("https://github.com/")
