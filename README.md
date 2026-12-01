@@ -68,5 +68,6 @@ python evals/run_eval.py --split dev --label <label> --agent-cmd "python agent/p
 Agents read the key from the `OLIST_AGENT_API_KEY` environment variable. More commands and rules: CLAUDE.md.
 
 Live demo (needs the key): `streamlit run app/ask.py`. The default public mode shows saved examples from `demos/` and limits live questions.
+The answer comes first (headline, an optional bar or line chart drawn from the analyst's own query results), with the details, the metric definition, the SQL and how the answer was checked in collapsed sections. Amounts are shown in Brazilian reais (R$). The dataset's field descriptions do not name a currency; this follows from it being Brazilian marketplace data.
 Owner mode, with no limits and a button to save examples: `DEMO_MODE=owner streamlit run app/ask.py`.
 Public mode allows `DEMO_DAILY_CAP` live questions a day for everyone (default 10).

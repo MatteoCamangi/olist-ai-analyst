@@ -8,3 +8,8 @@ gatherUsageStats = false
 [server]
 headless = true
 enableXsrfProtection = true
+
+[theme]
+# Light theme with a strong accent: white text on #1d4ed8 has a contrast ratio of 6.7:1 (WCAG AA needs 4.5:1).
+base = "light"
+primaryColor = "#1d4ed8"

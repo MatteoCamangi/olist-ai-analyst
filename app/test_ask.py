@@ -102,7 +102,7 @@ def strings_in(value):
 
 def test_view_of_every_status():
     approved = view_of("approved")
-    assert approved["badge"] == ["success", "Approved by the reviewer"] and "21.41%" in approved["headline"]
+    assert approved["badge"] is None and "21.41%" in approved["headline"] and approved["chart"] is None
     assert approved["metric_definition"].startswith("Late delivery rate") and len(approved["assumptions"]) == 2
     assert approved["reviewer"][0]["verdict"] == "approve" and approved["retry"] is None
     assert approved["sql"][0]["sql"].startswith("SELECT customer_state") and "AL\t21.41" in approved["sql"][0]["result"]
@@ -116,7 +116,7 @@ def test_view_of_every_status():
     assert retry["reviewer"][0]["findings"][0]["severity"] == "high" and {q["attempt"] for q in retry["sql"]} == {1, 2}
 
     withheld = view_of("withheld")
-    assert withheld["badge"][0] == "warning" and "A human analyst will follow up" in withheld["stakeholder_message"]
+    assert withheld["badge"] is None and "A human analyst will follow up" in withheld["stakeholder_message"]
     assert withheld["headline"] == "" and withheld["prose"] == "", "a withheld answer is never shown as the answer"
 
     cannot = view_of("cannot_answer")
@@ -131,11 +131,12 @@ def test_render_shows_each_part():
     rec = Recorder()
     ask.render_view(view_of("retry"), rec)
     text = "\n".join(rec.strings())
-    for wanted in ("Approved by the reviewer after one retry", "21.41%", "Metric definition used", "Assumptions",
-                   "SQL and results", "Reviewer", "What the retry changed", "Estimated cost $0.34", "an estimate at list prices",
+    for wanted in ("21.41%", "Details", "Metric definition and assumptions", "Metric definition used", "Assumptions",
+                   "SQL and results", "How this was checked", "What the retry changed", "Estimated cost $0.34", "an estimate at list prices",
                    "$2 / $10 per million"):
         assert wanted in text, wanted
     assert [c for c in rec.calls if c[0] == "expander"] and any(c[0] == "code" and c[2].get("language") == "sql" for c in rec.calls)
+    assert "Approved by the reviewer" not in text and not [c for c in rec.calls if c[0] in ("success", "warning", "info")]
     withheld = Recorder()
     ask.render_view(view_of("withheld"), withheld)
     assert "A human analyst will follow up" in "\n".join(withheld.strings()) and "21.41" not in "\n".join(withheld.strings(("text",)))
@@ -171,7 +172,10 @@ def test_model_and_visitor_text_is_plain_text():
     carriers = {name for name, args, kwargs in rec.calls if any(hostile[:30] in a for a in args if isinstance(a, str))}
     assert carriers and carriers <= {"text", "code"}, carriers
     for name, args, kwargs in rec.calls:
-        if name in ("markdown", "caption", "success", "warning", "error", "info", "write", "subheader", "title"):
+        if name == "header":  # markdown: every markup character of the model's text is escaped
+            import re
+            assert not any(re.search(r"(?<!\\)[<>\[\]*`$]", a) for a in args if isinstance(a, str)), (name, args)
+        elif name in ("markdown", "caption", "success", "warning", "error", "info", "write", "subheader", "title"):
             assert not any("evil.example" in a or "<img" in a or "<script" in a for a in args if isinstance(a, str)), (name, args)
     assert not any(kwargs.get("unsafe_allow_html") for _, _, kwargs in rec.calls)
     label = ask.plain_label("[x](http://e) **b** `c`")
@@ -330,7 +334,7 @@ def test_app_never_touches_gold_answers_or_hidden_files():
     imported = {n.names[0].name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import)} | \
                {n.module.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
     assert imported <= {"datetime", "hashlib", "json", "os", "re", "signal", "subprocess", "sys", "tempfile", "threading",
-                        "pathlib", "streamlit"}, imported
+                        "pathlib", "streamlit", "time", "pandas"}, imported
 
 
 def test_key_never_appears_in_anything_shown_or_saved():
@@ -358,6 +362,287 @@ def test_key_never_appears_in_anything_shown_or_saved():
     assert ask.clean("a\x00b\x07c\n") == "abc\n"
 
 
+# -- answer-first layout, currency, chart, progress -----------------------------------------------------------
+
+def with_chart(chart, case="approved"):
+    side, trace = copy.deepcopy(CASES[case]["side"]), CASES[case]["trace"]
+    text = side["shipped_response"]
+    head, block = text.rsplit("```json", 1)
+    envelope = json.loads(block.rsplit("```", 1)[0])
+    envelope["answer"]["chart_data"] = chart
+    side["shipped_response"] = head + "```json\n" + json.dumps(envelope) + "\n```"
+    return ask.build_view(side, trace)
+
+
+def good_chart(kind="bar", n=3):
+    return {"chart_type": kind, "title": "Late rate by state", "unit": "%",
+            "points": [{"label": f"S{i}", "value": 20.5 - i} for i in range(n)]}
+
+
+def expander_titles(rec):
+    return [a[0] for name, a, k in rec.calls if name == "expander"]
+
+
+def test_answer_first_layout_public_and_owner():
+    for case in ("approved", "retry"):
+        view = view_of(case)
+        public, owner = Recorder(), Recorder()
+        ask.render_view(view, public)
+        ask.render_view(view, owner, owner=True)
+        names = [c[0] for c in public.calls]
+        assert names[0] == "header" and "21.41%" in public.calls[0][1][0], "the headline comes first, large"
+        assert not [n for n in names if n in ("success", "warning", "info", "error")], "no approval badges"
+        assert expander_titles(public) == ["Details", "Metric definition and assumptions", "SQL and results", "How this was checked"]
+        assert "Full response" not in expander_titles(public) and view["prose"] not in public.strings()
+        assert expander_titles(owner)[-1] == "Full response" and view["prose"] in owner.strings(("text",))
+        assert ask.CURRENCY_NOTE in public.strings(("caption",)), "the currency footnote is in the collapsed definition area"
+    cannot = Recorder()
+    ask.render_view(view_of("cannot_answer"), cannot)
+    assert "no return records" in "\n".join(cannot.strings(("text",))) and not [c for c in cannot.calls if c[0] == "header"]
+    failed = Recorder()
+    ask.render_view(view_of("failed"), failed)
+    assert failed.calls[0][0] == "error"
+
+
+def test_fixtures_public_and_owner_all_statuses():
+    for case in ("approved", "retry", "withheld", "cannot_answer", "failed"):
+        for owner in (False, True):
+            rec = Recorder()
+            ask.render_view(view_of(case), rec, owner=owner)
+            assert rec.calls, (case, owner)
+            text = "\n".join(rec.strings())
+            assert "Approved by the reviewer" not in text and KEY not in text
+            if case == "withheld":
+                assert "A human analyst will follow up" in text
+                assert bool(expander_titles(rec)) == owner and ("not verified" in text) == owner
+
+
+def test_money_rule_is_in_the_generic_schema_only():
+    answer = ask.ANSWER_SCHEMA["answer"]
+    for field in ("headline", "details", "metric_definition"):
+        assert 'R$ 1,234,567' in answer[field] and "Never write a money amount without the currency" in answer[field]
+    assert "one decimal" in answer["headline"] and "two decimals for averages and unit prices" in answer["headline"]
+    assert "R$ 10,000" in answer["headline"]
+    chart = answer["chart_data"]
+    assert set(chart) == {"chart_type", "title", "unit", "points"} and "bar | line" in chart["chart_type"]
+    assert "time series" in chart["chart_type"] and "ranking" in chart["chart_type"] and "own query results" in chart["chart_type"]
+    assert "At most 50" in chart["points"]
+    import yaml
+    assert yaml.safe_load(yaml.safe_dump(ask.ANSWER_SCHEMA)) == ask.ANSWER_SCHEMA
+    ans_format = (HERE.parent / "evals" / "ANSWER_FORMAT.md").read_text()
+    assert "R$" not in ans_format, "the eval answer format is untouched"
+
+
+def test_chart_validation():
+    assert ask.chart_from(good_chart("bar"))["labels"] == ["S0", "S1", "S2"]
+    assert ask.chart_from(good_chart("line"))["chart_type"] == "line"
+    assert ask.chart_from(good_chart(n=50)) and ask.chart_from(good_chart(n=51)) is None
+    assert ask.chart_from(None) is None and ask.chart_from("x") is None and ask.chart_from({}) is None
+    bad = []
+    bad.append({**good_chart(), "chart_type": "pie"})
+    bad.append({**good_chart(), "points": "many"})
+    bad.append({**good_chart(), "points": [{"label": "a", "value": 1}]})
+    bad.append({**good_chart(), "points": [{"label": "a", "value": "12"}, {"label": "b", "value": 2}]})
+    bad.append({**good_chart(), "points": [{"label": "a", "value": True}, {"label": "b", "value": 2}]})
+    bad.append({**good_chart(), "points": [{"label": "a", "value": float("nan")}, {"label": "b", "value": 2}]})
+    bad.append({**good_chart(), "points": [{"label": 5, "value": 1}, {"label": "b", "value": 2}]})
+    bad.append({**good_chart(), "points": [{"label": "a", "value": 1}, {"label": "a", "value": 2}]})
+    bad.append({**good_chart(), "points": [{"label": "a"}, {"label": "b", "value": 2}]})
+    bad.append({**good_chart(), "points": ["a", "b"]})
+    for chart in bad:
+        assert ask.chart_from(chart) is None, chart
+    assert ask.chart_from({**good_chart(), "title": "t SECRETVALUE1"}, ("SECRETVALUE1",))["title"] == "t [redacted]"
+
+
+def test_chart_rendering_bar_and_line():
+    for kind, call in (("bar", "bar_chart"), ("line", "line_chart")):
+        view = with_chart(good_chart(kind))
+        assert view["chart"]["chart_type"] == kind
+        rec = Recorder()
+        ask.render_view(view, rec)
+        charts = [c for c in rec.calls if c[0].endswith("_chart")]
+        assert [c[0] for c in charts] == [call], charts
+        frame, kwargs = charts[0][1][0], charts[0][2]
+        assert list(frame["label"]) == ["S0", "S1", "S2"] and list(frame["value"]) == [20.5, 19.5, 18.5]
+        assert kwargs["y_label"] == "%" and kwargs["x"] == "label" and kwargs["y"] == "value"
+        assert (kwargs.get("sort") is False) == (kind == "bar")
+        assert ask.CHART_NOTE in rec.strings(("caption",))
+        names = [c[0] for c in rec.calls]
+        assert names.index("header") < names.index(call) < names.index("expander"), "headline, chart, then the sections"
+    for chart in (None, {"chart_type": "bar"}, good_chart(n=51), {**good_chart(), "points": [{"label": "a", "value": "x"}] * 3}):
+        view = with_chart(chart)
+        rec = Recorder()
+        ask.render_view(view, rec)
+        assert view["chart"] is None and not [c for c in rec.calls if c[0].endswith("_chart")]
+        assert ask.CHART_NOTE not in rec.strings()
+    # a hand-edited saved example with a bad chart is not listed, and a bad chart never reaches st
+    saved = ask.example_from_view("Q?", {**view_of("approved"), "chart": {"chart_type": "bar", "title": "", "unit": "", "labels": ["a"], "values": [1]}})
+    with tempfile.TemporaryDirectory() as tmp:
+        ask.save_example(saved, tmp)
+        assert ask.load_examples(tmp) == []
+    rec = Recorder()
+    ask.draw_chart({"chart_type": "bar", "labels": ["a"], "values": [1], "title": "", "unit": ""}, rec)
+    assert not rec.calls
+
+
+def test_chart_labels_are_plain_strings_and_key_is_redacted():
+    hostile = "<img src=x> [a](https://evil.example) **b**"
+    chart = {"chart_type": "bar", "title": f"{hostile} {KEY}", "unit": "%",
+             "points": [{"label": hostile, "value": 1}, {"label": f"k {KEY}", "value": 2}]}
+    side, trace = copy.deepcopy(CASES["approved"]["side"]), CASES["approved"]["trace"]
+    head, block = side["shipped_response"].rsplit("```json", 1)
+    envelope = json.loads(block.rsplit("```", 1)[0])
+    envelope["answer"]["chart_data"] = chart
+    side["shipped_response"] = head + "```json\n" + json.dumps(envelope) + "\n```"
+    view = ask.build_view(side, trace, (KEY,))
+    assert KEY not in json.dumps(view)
+    rec = Recorder()
+    ask.render_view(view, rec)
+    frame = [c for c in rec.calls if c[0] == "bar_chart"][0][1][0]
+    assert list(frame["label"])[0] == hostile and all(isinstance(x, str) for x in frame["label"]), "labels stay strings, not markup"
+    assert not [s for s in rec.strings() if KEY in s]
+
+
+def test_headline_is_shown_as_typed():
+    hostile = "**big** [x](https://evil.example) <b>R$ 5</b> :red[hi] $a$"
+    shown = ask.md_plain(hostile)
+    for raw in ("**", "[x](", "<b>", ":red[", "$a$"):
+        assert raw not in shown, raw
+    assert ask.md_plain("21.41% of R$ 1,234,567") == "21.41% of R\\$ 1,234,567"
+    assert "\n" not in ask.md_plain("a\n\nb")
+
+
+def test_progress_text_from_trace_events():
+    ev = lambda event, attempt, **kw: {"event": event, "attempt": attempt, **kw}
+    assert ask.progress_text([]) == "Writing SQL…"
+    assert ask.progress_text([ev("sql", 1, sql="SELECT secret")]) == "Running query 1…"
+    assert ask.progress_text([ev("sql", 1), ev("tool_result", 1), ev("sql", 1)]) == "Running query 2…"
+    first = [ev("sql", 1), ev("tool_result", 1), ev("final", 1, text="x")]
+    assert ask.progress_text(first) == "Reviewer is checking the answer…"
+    revise = first + [ev("review", 1, verdict="revise")]
+    assert ask.progress_text(revise) == "Revising after review…"
+    assert ask.progress_text(first + [ev("review", 1, verdict="approve")]) == "Finishing…"
+    assert ask.progress_text(revise + [ev("sql", 2)]) == "Running query 1…"
+    assert ask.progress_text(revise + [ev("sql", 2), ev("final", 2)]) == "Reviewer is checking the answer…"
+    assert ask.progress_text(revise + [ev("sql", 2), ev("final", 2), ev("review", 2, verdict="approve")]) == "Finishing…"
+    assert ask.progress_text([{"event": "sql"}, "junk", None, {"attempt": "x"}]) in ("Running query 1…", "Writing SQL…")
+    for text in (ask.progress_text(first), ask.progress_text(revise)):
+        assert "SELECT" not in text and not any(ch.isdigit() for ch in text)
+
+
+FAKE_SLOW = r"""
+import json, os, sys, time
+payload = json.loads(sys.stdin.read())
+trace, side = os.environ["AGENT_TRACE_FILE"], os.environ["PIPELINE_RESULT_FILE"]
+def emit(e):
+    with open(trace, "a") as f:
+        f.write(json.dumps(e) + "\n")
+time.sleep(0.8)
+emit({"event": "sql", "attempt": 1, "tool_use_id": "t1", "sql": "SELECT 1"}); time.sleep(0.8)
+emit({"event": "final", "attempt": 1, "text": "x"}); time.sleep(0.8)
+emit({"event": "review", "attempt": 1, "verdict": "revise"}); time.sleep(0.8)
+emit({"event": "sql", "attempt": 2, "tool_use_id": "t2", "sql": "SELECT 2"}); time.sleep(0.8)
+emit({"event": "final", "attempt": 2, "text": "y"}); time.sleep(0.5)
+emit({"event": "review", "attempt": 2, "verdict": "approve"})
+json.dump(json.loads(%r), open(side, "w"))
+"""
+
+
+def test_progress_follows_a_fake_pipeline_that_writes_events_over_time():
+    side = CASES["retry"]["side"]
+    path = Path(_TMP.name) / "fake_slow.py"
+    path.write_text(FAKE_SLOW % json.dumps(side))
+    seen = []
+    result = ask.run_pipeline("Q?", ENV, cmd=[sys.executable, str(path)], on_progress=lambda ev: seen.append(ev))
+    assert result["ok"] and result["side"]["status"] == "approved_after_retry"
+    assert seen[0] == [], "called once at the start with nothing yet"
+    texts = []
+    for events in seen:
+        t = ask.progress_text(events)
+        if not texts or texts[-1] != t:
+            texts.append(t)
+    assert texts[:6] == ["Writing SQL…", "Running query 1…", "Reviewer is checking the answer…", "Revising after review…",
+                     "Running query 1…", "Reviewer is checking the answer…"], texts[:6]
+    assert texts[6:] in ([], ["Finishing…"]), texts
+    # a broken progress callback never changes the result, and no callback is fine too
+    def boom(ev):
+        raise RuntimeError("display broke")
+    assert ask.run_pipeline("Q?", ENV, cmd=fake(), on_progress=boom)["ok"]
+    assert ask.run_pipeline("Q?", ENV, cmd=fake())["ok"]
+    # an unreadable trace gives None, a missing one gives no events yet
+    with tempfile.TemporaryDirectory() as tmp:
+        assert ask._trace_or_none(Path(tmp) / "none.jsonl") == []
+        assert ask._trace_or_none(tmp) is None
+    # the timeout still works through the polling loop
+    out = ask.run_pipeline("Q?", ENV, cmd=fake("sleep", sleep=5), timeout=1, on_progress=lambda ev: None)
+    assert not out["ok"] and out["message"] == ask.MSG_TIMEOUT
+
+
+def test_start_live_passes_progress_only_when_asked():
+    calls = []
+    def run3(question, env, progress):
+        calls.append(progress)
+        return ask.run_pipeline(question, env, cmd=fake(), on_progress=progress)
+    got = []
+    out = ask.start_live("Which state?", "public", {}, ENV, ask.DailyCap(5), threading.Lock(), runner=run3, on_progress=got.append)
+    assert out["kind"] == "ok" and got and got[0] == []
+    refused = ask.start_live("", "public", {}, ENV, ask.DailyCap(5), threading.Lock(), runner=run3, on_progress=got.append)
+    assert refused["kind"] == "refused" and len(calls) == 1, "a refusal never starts a run or a progress display"
+    assert live(run=runner())["kind"] == "ok"
+
+
+class FakeStatus:
+    def __init__(self, log, label):
+        self.log = log
+        log.append(("status", label, None))
+
+    def update(self, label=None, state=None, **kw):
+        self.log.append(("update", label, state))
+
+
+class FakeSt:
+    def __init__(self):
+        self.log = []
+
+    def status(self, label, expanded=False):
+        return FakeStatus(self.log, label)
+
+
+def test_progress_display_block():
+    st = FakeSt()
+    on_progress, finish = ask.progress_display(st)
+    on_progress([])
+    on_progress([{"event": "sql", "attempt": 1}, {"event": "final", "attempt": 1}])
+    on_progress([{"event": "sql", "attempt": 1}, {"event": "final", "attempt": 1}])  # same line: no update
+    on_progress(None)  # unreadable trace
+    finish(True)
+    assert st.log == [("status", "Writing SQL…", None), ("update", "Reviewer is checking the answer…", None),
+                      ("update", "Working…", None), ("update", "Done", "complete")], st.log
+    st2 = FakeSt()
+    _, finish2 = ask.progress_display(st2)
+    finish2(True)
+    assert st2.log == [], "a refused question never shows a progress block"
+    class BrokenSt:
+        def status(self, *a, **k):
+            raise RuntimeError("no status")
+    on_progress3, finish3 = ask.progress_display(BrokenSt())
+    on_progress3([])
+    finish3(False)  # nothing raises
+
+
+def test_primary_button_and_theme_contrast():
+    import tomllib
+    cfg = tomllib.loads((HERE.parent / ".streamlit" / "config.toml").read_text())
+    color = cfg["theme"]["primaryColor"]
+    def lum(h):
+        c = [int(h[i:i + 2], 16) / 255 for i in (1, 3, 5)]
+        c = [x / 12.92 if x <= .03928 else ((x + .055) / 1.055) ** 2.4 for x in c]
+        return .2126 * c[0] + .7152 * c[1] + .0722 * c[2]
+    ratio = (1.05) / (lum(color) + .05)
+    assert ratio >= 4.5, ratio  # white text on the accent colour
+    assert cfg["theme"].get("base") == "light" and cfg["client"]["showErrorDetails"] is False
+
+
 # -- the screen itself (Streamlit's own test runner, no browser) ----------------------------------------------
 
 def app_test(mode=None):
@@ -380,7 +665,7 @@ def environment(**values):
 
 def screen_text(at):
     out = []
-    for kind in ("title", "subheader", "markdown", "text", "code", "caption", "info", "warning", "success", "error"):
+    for kind in ("title", "header", "subheader", "markdown", "text", "code", "caption", "info", "warning", "success", "error"):
         out += [str(getattr(el, "value", "")) for el in getattr(at, kind)]
     out += [str(b.label) for b in at.button]
     return "\n".join(out)
@@ -393,7 +678,8 @@ def test_screen_public_and_owner():
         text = screen_text(at)
         assert "Ask the Olist analyst" in text and "not graded" in text and "AI model" in text
         assert "Save only questions you wrote yourself" not in text, "owner warning must not show in public mode"
-        assert any("about $0.15 per live question" in b.label for b in at.button)
+        assert [b for b in at.button if b.label == "Ask live"] and not any("$0.15" in b.label for b in at.button)
+        assert at.button[-1].proto.type == "primary"
         assert at.text_area[0].max_chars == 300
         at.button[-1].click().run()  # ask with an empty question
         assert "Please type a question first." in screen_text(at)
@@ -403,7 +689,7 @@ def test_screen_public_and_owner():
         at.session_state["shown"] = {"question": "Q", "view": view_of("approved"), "live": True}
         at.run()
         shown = screen_text(at)
-        assert "21.41%" in shown and "Approved by the reviewer" in shown and "Estimated cost" in shown
+        assert "21.41%" in shown and "Approved by the reviewer" not in shown and "Estimated cost" in shown
         assert not [b for b in at.button if b.label == "Save as example"], "public mode cannot save examples"
     with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=None):
         at = app_test().run()

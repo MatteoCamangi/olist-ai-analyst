@@ -25,6 +25,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -40,12 +41,37 @@ DEFAULT_DAILY_CAP = 10
 TIMEOUT_SECONDS = 300
 MAX_DEMOS, MAX_DEMO_BYTES = 50, 200_000
 PRICE_IN, PRICE_OUT, PRICE_DATE = 2.0, 10.0, "2026-11-03"  # dollars per million tokens (list prices)
-EST_COST = "$0.15"
+POLL_SECONDS = 0.5
+MAX_CHART_POINTS = 50
 CHILD_ENV = ("PATH", "HOME", "TMPDIR", "TEMP", "TMP", "LANG", "LC_ALL", "SYSTEMROOT", "ANALYST_MEMORY_LIMIT", KEY_ENV)
 
 # The analyst and the reviewer need an answer_schema for every question; a free-text question has none, so it gets this.
-ANSWER_SCHEMA = {"status": "answered | cannot_answer",
-                 "answer": {"headline": "string", "details": "list of detail (string)", "metric_definition": "string"}}
+# The descriptions below are instructions to the model (the app's own text; the eval path never uses this schema).
+# The money rule is about text fields only: chart values stay plain numbers.
+MONEY_RULE = ('Money is written in Brazilian reais as "R$ 1,234,567" (thousands separators; no decimals for totals above '
+              'R$ 10,000; two decimals for averages and unit prices). Percentages have one decimal. Never write a money '
+              'amount without the currency.')
+ANSWER_SCHEMA = {
+    "status": "answered | cannot_answer",
+    "answer": {
+        "headline": "string: the answer in one sentence. " + MONEY_RULE,
+        "details": "list of detail (string). " + MONEY_RULE,
+        "metric_definition": "string. " + MONEY_RULE,
+        "chart_data": {
+            "chart_type": ("bar | line. Fill chart_data whenever the user asks for a chart or graph, and also on your "
+                           "own when the answer is a time series (use line) or a ranking or comparison of 3 or more "
+                           "groups (use bar). Otherwise set chart_data to null. Every value must come from your own "
+                           "query results."),
+            "title": "string",
+            "unit": 'string: what the values measure, for example "R$", "%" or "orders"',
+            "points": ("list of point (object with label (string) and value (number, plain, no currency symbol or "
+                       "thousands separator)). At most 50 points, in the order to be drawn (ranking order, or "
+                       "oldest first for a time series)."),
+        },
+    },
+}
+CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field descriptions do not name a currency; "
+                 "this follows from it being Brazilian marketplace data.")
 
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
@@ -53,12 +79,9 @@ OWNER_WARNING = "Save only questions you wrote yourself; never copy a question f
 INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
          "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
          "retry and then goes to a person.")
-STATUS_BADGES = {
-    "approved": ("success", "Approved by the reviewer"),
-    "approved_after_retry": ("success", "Approved by the reviewer after one retry"),
-    "needs_human_review": ("warning", "Held back: a person needs to look at this one"),
-    "analyst_failed": ("error", "The analyst could not answer this question"),
-}
+STATUSES = ("approved", "approved_after_retry", "needs_human_review", "analyst_failed")
+FAILED_BADGE = ("error", "The analyst could not answer this question")  # the only badge left: no "approved" badges
+CHART_NOTE = "Chart drawn from the analyst's query results"
 MSG_NO_KEY = "Live questions are not available here because the server has no API key set. The saved examples still work."
 MSG_SESSION = f"You have used your {SESSION_LIMIT} live questions for this session. The saved examples are free and instant."
 MSG_BUSY = "Another live question is being answered right now. Please try again in a minute, or open a saved example."
@@ -68,6 +91,7 @@ MSG_FAILED = "Something went wrong while answering. Please try again later, or o
 
 _KEY_SHAPE = re.compile(r"sk-[A-Za-z0-9_\-]{12,}")
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
+_MD_SPECIAL = re.compile(r"([\\`*_{}\[\]()#<>$&|~:])")
 _JSON_BLOCK = re.compile(r"```json\s*(.*?)```", re.DOTALL)
 
 
@@ -82,6 +106,11 @@ def clean(text, secrets=(), limit=4000):
             s = s.replace(secret, "[redacted]")
     s = _KEY_SHAPE.sub("[redacted]", _CONTROL.sub("", s))
     return s if len(s) <= limit else s[:limit] + "..."
+
+
+def md_plain(text, limit=600):
+    """text for a markdown call (st.header, st.button): markdown characters escaped so it is shown as typed, one line."""
+    return _MD_SPECIAL.sub(r"\\\1", " ".join(clean(text, limit=limit).split()))
 
 
 def plain_label(text):
@@ -177,6 +206,24 @@ def _read_trace(path):
     return events
 
 
+def notify(on_progress, events):
+    if on_progress is not None:
+        try:
+            on_progress(events)
+        except Exception:  # a display problem must never stop or fail the run
+            pass
+
+
+def _trace_or_none(path):
+    try:
+        Path(path).read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return []  # the pipeline has not written an event yet
+    except OSError:
+        return None
+    return _read_trace(path)
+
+
 def _kill(proc):
     try:
         os.killpg(proc.pid, signal.SIGKILL)  # the pipeline and the agents it started
@@ -184,9 +231,30 @@ def _kill(proc):
         proc.kill()
 
 
-def run_pipeline(question, env, cmd=None, timeout=TIMEOUT_SECONDS):
+def progress_text(events):
+    """One fixed line for the progress display, from the trace events seen so far. Never contains SQL or numbers
+    from the data. The pipeline copies an attempt's events into the trace when that attempt ends, so in practice the
+    line changes at attempt boundaries (nothing yet -> reviewer checking -> revising -> finishing)."""
+    events = [e for e in events if isinstance(e, dict)]
+    if not events:
+        return "Writing SQL…"
+    last = max(_count(e.get("attempt")) or 1 for e in events)
+    mine = [e for e in events if (_count(e.get("attempt")) or 1) == last]
+    reviews = [e for e in mine if e.get("event") == "review"]
+    if reviews:
+        return "Revising after review…" if reviews[-1].get("verdict") in ("revise", "reject") else "Finishing…"
+    if any(e.get("event") == "final" for e in mine):
+        return "Reviewer is checking the answer…"
+    n_sql = sum(1 for e in mine if e.get("event") == "sql")
+    if n_sql:
+        return f"Running query {n_sql}…"
+    return "Revising after review…" if last > 1 else "Writing SQL…"
+
+
+def run_pipeline(question, env, cmd=None, timeout=TIMEOUT_SECONDS, on_progress=None):
     """Run the pipeline on one question. {"ok": True, "side": dict, "trace": list} or {"ok": False, "message": str}.
-    Nothing the child prints is kept or shown."""
+    Nothing the child prints is kept or shown. on_progress(events) is called once at the start and then about every
+    POLL_SECONDS with the trace events so far (None if the trace cannot be read); it never changes the result."""
     cmd = list(cmd) if cmd else [sys.executable, str(PIPELINE)]
     payload = json.dumps({"question": question, "answer_schema": ANSWER_SCHEMA})
     with tempfile.TemporaryDirectory(prefix="ask_") as tmp:
@@ -197,19 +265,26 @@ def run_pipeline(question, env, cmd=None, timeout=TIMEOUT_SECONDS):
                                     env=child_env(env, side_path, trace_path))
         except OSError:
             return {"ok": False, "message": MSG_FAILED}
-        try:
-            proc.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired:
-            _kill(proc)
-            proc.communicate()
-            return {"ok": False, "message": MSG_TIMEOUT}
+        deadline = time.monotonic() + timeout
+        first = True
+        while True:
+            notify(on_progress, [] if first else _trace_or_none(trace_path))
+            try:
+                proc.communicate(payload if first else None, timeout=max(0.01, min(POLL_SECONDS, deadline - time.monotonic())))
+                break
+            except subprocess.TimeoutExpired:
+                if time.monotonic() >= deadline:
+                    _kill(proc)
+                    proc.communicate()
+                    return {"ok": False, "message": MSG_TIMEOUT}
+            first = False
         side, trace = _read_json(side_path), _read_trace(trace_path)
     if side is None or not isinstance(side.get("status"), str):
         return {"ok": False, "message": MSG_FAILED}
     return {"ok": True, "side": side, "trace": trace}
 
 
-def start_live(question, mode, session, env, daily, lock, runner=None):
+def start_live(question, mode, session, env, daily, lock, runner=None, on_progress=None):
     """Check every limit, then run one live question. Returns {"kind": "ok" | "refused" | "error", "message", "view"}.
     Order: length, API key, session limit, run lock, daily cap, so a refusal never uses up quota."""
     runner = runner or run_pipeline
@@ -232,7 +307,7 @@ def start_live(question, mode, session, env, daily, lock, runner=None):
         session["live_runs"] = session.get("live_runs", 0) + 1
     try:
         try:
-            result = runner(question, env)
+            result = runner(question, env) if on_progress is None else runner(question, env, on_progress)
         except Exception:  # whatever went wrong, the visitor sees one friendly line
             result = {"ok": False, "message": MSG_FAILED}
     finally:
@@ -258,6 +333,29 @@ def split_response(text):
     return text[:blocks[-1].start()].strip(), envelope if isinstance(envelope, dict) else {}
 
 
+def chart_from(data, secrets=()):
+    """A chart_data object checked and cleaned, or None for anything missing or malformed (then no chart is drawn):
+    chart_type bar or line, 2 to MAX_CHART_POINTS points, each a non-empty string label (unique) and a finite number."""
+    if not isinstance(data, dict) or data.get("chart_type") not in ("bar", "line"):
+        return None
+    points = data.get("points")
+    if not isinstance(points, list) or not 2 <= len(points) <= MAX_CHART_POINTS:
+        return None
+    labels, values = [], []
+    for p in points:
+        if not isinstance(p, dict) or not isinstance(p.get("label"), str) or not p["label"].strip():
+            return None
+        v = p.get("value")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or v != v or v in (float("inf"), float("-inf")):
+            return None
+        labels.append(clean(p["label"], secrets, 60))
+        values.append(v)
+    if len(set(labels)) != len(labels):
+        return None
+    return {"chart_type": data["chart_type"], "title": clean(data.get("title"), secrets, 120),
+            "unit": clean(data.get("unit"), secrets, 40), "labels": labels, "values": values}
+
+
 def _count(value):
     return value if isinstance(value, int) and not isinstance(value, bool) and value >= 0 else 0
 
@@ -279,7 +377,7 @@ def build_view(side, trace, secrets=()):
     def strings(value, limit=600, count=12):
         return [c(v, limit) for v in value[:count]] if isinstance(value, list) else []
 
-    status = side.get("status") if side.get("status") in STATUS_BADGES else "analyst_failed"
+    status = side.get("status") if side.get("status") in STATUSES else "analyst_failed"
     attempts = [a for a in (side.get("attempts") or []) if isinstance(a, dict)]
     prose, envelope = split_response(side.get("shipped_response"))
     answer = envelope.get("answer") if isinstance(envelope.get("answer"), dict) else {}
@@ -318,7 +416,8 @@ def build_view(side, trace, secrets=()):
               "tool_calls": _count(a_tok.get("tool_calls"))}
     total_in, total_out = tokens["analyst_in"] + tokens["reviewer_in"], tokens["analyst_out"] + tokens["reviewer_out"]
     return {
-        "status": status, "badge": list(STATUS_BADGES[status]),
+        "status": status, "badge": list(FAILED_BADGE) if status == "analyst_failed" else None,
+        "chart": chart_from(answer.get("chart_data"), secrets),
         "prose": c(prose), "headline": c(answer.get("headline"), 600), "details": strings(answer.get("details")),
         "metric_definition": c(answer.get("metric_definition"), 800), "assumptions": strings(envelope.get("assumptions")),
         "cannot_answer": cannot, "reason": c(envelope.get("reason"), 800) if cannot else "",
@@ -329,8 +428,19 @@ def build_view(side, trace, secrets=()):
 
 # -- saved examples -----------------------------------------------------------------------------------------
 
+def _chart_ok(chart):
+    """The shape build_view gives a chart; a saved example is checked again because the file could be edited."""
+    return (isinstance(chart, dict) and chart.get("chart_type") in ("bar", "line")
+            and isinstance(chart.get("title"), str) and isinstance(chart.get("unit"), str)
+            and isinstance(chart.get("labels"), list) and isinstance(chart.get("values"), list)
+            and 2 <= len(chart["labels"]) == len(chart["values"]) <= MAX_CHART_POINTS
+            and all(isinstance(x, str) for x in chart["labels"]) and len(set(chart["labels"])) == len(chart["labels"])
+            and all(isinstance(x, (int, float)) and not isinstance(x, bool) and x == x and abs(x) != float("inf")
+                    for x in chart["values"]))
+
+
 def _valid_view(view):
-    if not isinstance(view, dict) or view.get("status") not in STATUS_BADGES:
+    if not isinstance(view, dict) or view.get("status") not in STATUSES:
         return False
     strs = ("prose", "headline", "metric_definition", "reason", "stakeholder_message")
     if not all(isinstance(view.get(k), str) for k in strs):
@@ -342,6 +452,8 @@ def _valid_view(view):
         return False
     if not (isinstance(view.get("reviewer"), list) and all(isinstance(r, dict) and isinstance(r.get("findings"), list)
                                                            for r in view["reviewer"])):
+        return False
+    if view.get("chart") is not None and not _chart_ok(view["chart"]):
         return False
     tokens = view.get("tokens")
     return isinstance(tokens, dict) and isinstance(view.get("cost_usd"), (int, float))
@@ -395,36 +507,54 @@ def save_example(example, folder=None):
 
 # -- the screen --------------------------------------------------------------------------------------------
 
+def draw_chart(chart, st):
+    """Draw a checked chart. Labels are plain strings in a data frame, never markup; anything malformed draws nothing."""
+    if not _chart_ok(chart):
+        return
+    import pandas as pd
+    frame = pd.DataFrame({"label": chart["labels"], "value": chart["values"]})
+    unit = chart["unit"] or "value"
+    if chart["title"]:
+        st.text(chart["title"])
+    if chart["chart_type"] == "line":
+        st.line_chart(frame, x="label", y="value", x_label="", y_label=unit)
+    else:
+        st.bar_chart(frame, x="label", y="value", x_label="", y_label=unit, sort=False)
+    st.caption(CHART_NOTE)
+
+
 def render_view(view, st, owner=False):
-    """Show one result. st is the streamlit module (or a recorder in the tests). Model and visitor text only ever goes
-    to st.text and st.code; the markdown calls below carry fixed text of ours. For a withheld answer only owner mode
-    shows the SQL and reviewer details; public mode (the default here) shows the badge and the message only."""
-    kind, label = view["badge"]
-    getattr(st, kind)(label)
-    if view["status"] == "needs_human_review":
+    """Show one result, answer first: the headline, the chart, then collapsed sections. st is the streamlit module (or a
+    recorder in the tests). Model and visitor text goes to st.text and st.code, or through md_plain() into st.header;
+    the other markdown calls carry fixed text of ours. A withheld answer shows only the stakeholder message in public
+    mode; owner mode adds the SQL and reviewer sections under a "not verified" caption, and the model's full response."""
+    status, t = view["status"], view["tokens"]
+    if status == "analyst_failed":
+        st.error(FAILED_BADGE[1])
+    elif status == "needs_human_review":
         st.markdown("**Message for the person who asked**")
         st.text(view["stakeholder_message"])
         if not owner:
             return
         st.caption("The answer was held back. The details below are shown for transparency and were not verified.")
-    elif view["status"] != "analyst_failed":
-        if view["prose"]:
-            st.text(view["prose"])
+    else:
         if view["cannot_answer"]:
             st.markdown("**The data cannot answer this**")
             st.text(view["reason"])
         elif view["headline"]:
-            st.markdown("**Answer**")
-            st.text(view["headline"])
+            st.header(md_plain(view["headline"]))
+        draw_chart(view.get("chart"), st)
         if view["details"]:
-            st.markdown("**Details**")
-            st.text("\n".join(f"- {d}" for d in view["details"]))
-        if view["metric_definition"]:
-            st.markdown("**Metric definition used**")
-            st.text(view["metric_definition"])
-        if view["assumptions"]:
-            st.markdown("**Assumptions**")
-            st.text("\n".join(f"- {a}" for a in view["assumptions"]))
+            with st.expander("Details"):
+                st.text("\n".join(f"- {d}" for d in view["details"]))
+        with st.expander("Metric definition and assumptions"):
+            if view["metric_definition"]:
+                st.markdown("**Metric definition used**")
+                st.text(view["metric_definition"])
+            if view["assumptions"]:
+                st.markdown("**Assumptions**")
+                st.text("\n".join(f"- {a}" for a in view["assumptions"]))
+            st.caption(CURRENCY_NOTE)
     if view["sql"]:
         with st.expander("SQL and results"):
             for q in view["sql"]:
@@ -432,7 +562,7 @@ def render_view(view, st, owner=False):
                 st.code(q["sql"], language="sql")
                 st.code(q["result"], language=None)
     if view["reviewer"]:
-        with st.expander("Reviewer"):
+        with st.expander("How this was checked"):
             for r in view["reviewer"]:
                 st.text(f"Attempt {r['attempt']}: {r['verdict'] or 'no verdict'}" + (f" ({r['error']})" if r["error"] else ""))
                 if r["reason"]:
@@ -444,11 +574,37 @@ def render_view(view, st, owner=False):
                 st.markdown("**What the retry changed**")
                 st.text(f"The reviewer's {rt['n_findings']} finding(s) triggered one retry.\n"
                         f"First answer: {rt['first_headline'] or '(none)'}\nRevised answer: {rt['revised_headline'] or '(none)'}")
-    t = view["tokens"]
+    if owner and view["prose"] and status != "analyst_failed":
+        with st.expander("Full response"):
+            st.text(view["prose"])
     st.caption(f"Tokens: {t['analyst_in'] + t['reviewer_in']:,} in / {t['analyst_out'] + t['reviewer_out']:,} out "
                f"(analyst {t['analyst_in']:,} / {t['analyst_out']:,}, reviewer {t['reviewer_in']:,} / {t['reviewer_out']:,}). "
                f"Estimated cost ${view['cost_usd']:.2f}: an estimate at list prices (${PRICE_IN:g} / ${PRICE_OUT:g} per "
                f"million input / output tokens, as of {PRICE_DATE}), with no cache discounts.")
+
+
+def progress_display(st):
+    """(on_progress, finish) for one live question. The st.status block is created when the run starts (never for a
+    refused question) and shows only the fixed lines of progress_text(); if the trace cannot be read the line is a
+    plain "Working…" with the status block's spinner; if the display itself breaks, the run goes on without it."""
+    box = {}
+
+    def on_progress(events):
+        try:
+            if "status" not in box:
+                box["status"], box["text"] = st.status("Writing SQL…", expanded=False), "Writing SQL…"
+            text = progress_text(events) if events is not None else "Working…"
+            if text != box["text"]:
+                box["status"].update(label=text)
+                box["text"] = text
+        except Exception:
+            box["broken"] = True
+
+    def finish(ok):
+        if "status" in box and not box.get("broken"):
+            box["status"].update(label="Done" if ok else "Stopped", state="complete" if ok else "error")
+
+    return on_progress, finish
 
 
 def main():
@@ -484,10 +640,11 @@ def main():
     if not owner:
         st.caption(f"Live questions left in this session: {max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))}. "
                    f"Left today for everyone: {shared_state['daily'].remaining()}.")
-    if st.button(f"Ask live (about {EST_COST} per live question)"):
-        with st.spinner("The analyst and the reviewer are working. This usually takes under a minute."):
-            outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
-                                 shared_state["lock"])
+    if st.button("Ask live", type="primary"):
+        on_progress, finish = progress_display(st)
+        outcome = start_live(question, mode, st.session_state, os.environ, shared_state["daily"],
+                             shared_state["lock"], on_progress=on_progress)
+        finish(outcome["kind"] == "ok")
         if outcome["kind"] == "ok":
             st.session_state["shown"] = {"question": question.strip(), "view": outcome["view"], "live": True}
             st.session_state.pop("message", None)
