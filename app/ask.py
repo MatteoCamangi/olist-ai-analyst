@@ -608,7 +608,8 @@ def render_view(view, st, owner=False):
     """Show one result, answer first: the headline, the chart, then collapsed sections. st is the streamlit module (or a
     recorder in the tests). Model and visitor text goes to st.text and st.code, or through md_plain() into st.header;
     the other markdown calls carry fixed text of ours. A withheld answer shows only the stakeholder message in public
-    mode; owner mode adds the SQL and reviewer sections under a "not verified" caption, and the model's full response."""
+    mode; owner mode adds the SQL and reviewer sections under a "not verified" caption, the model's full response and the
+    tokens and cost line."""
     status, t = view["status"], view["tokens"]
     if status == "analyst_failed":
         st.error(FAILED_BADGE[1])
@@ -658,10 +659,11 @@ def render_view(view, st, owner=False):
     if owner and view["prose"] and status != "analyst_failed":
         with st.expander("Full response"):
             st.text(view["prose"])
-    st.caption(f"Tokens: {t['analyst_in'] + t['reviewer_in']:,} in / {t['analyst_out'] + t['reviewer_out']:,} out "
-               f"(analyst {t['analyst_in']:,} / {t['analyst_out']:,}, reviewer {t['reviewer_in']:,} / {t['reviewer_out']:,}). "
-               f"Estimated cost ${view['cost_usd']:.2f}: an estimate at list prices (${PRICE_IN:g} / ${PRICE_OUT:g} per "
-               f"million input / output tokens, as of {PRICE_DATE}), with no cache discounts.")
+    if owner:  # visitors never see tokens or cost
+        st.caption(f"Tokens: {t['analyst_in'] + t['reviewer_in']:,} in / {t['analyst_out'] + t['reviewer_out']:,} out "
+                   f"(analyst {t['analyst_in']:,} / {t['analyst_out']:,}, reviewer {t['reviewer_in']:,} / {t['reviewer_out']:,}). "
+                   f"Estimated cost ${view['cost_usd']:.2f}: an estimate at list prices (${PRICE_IN:g} / ${PRICE_OUT:g} per "
+                   f"million input / output tokens, as of {PRICE_DATE}), with no cache discounts.")
 
 
 def show_failure(failure, st):

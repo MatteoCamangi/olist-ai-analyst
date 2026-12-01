@@ -133,9 +133,15 @@ def test_render_shows_each_part():
     ask.render_view(view_of("retry"), rec)
     text = "\n".join(rec.strings())
     for wanted in ("21.41%", "Details", "Metric definition and assumptions", "Metric definition used", "Assumptions",
-                   "SQL and results", "How this was checked", "What the retry changed", "Estimated cost $0.34", "an estimate at list prices",
-                   "$2 / $10 per million"):
+                   "SQL and results", "How this was checked", "What the retry changed" ):
         assert wanted in text, wanted
+    for hidden in ("Tokens:", "Estimated cost", "list prices", "per million"):
+        assert hidden not in text, f"public mode shows no cost line: {hidden}"
+    owner_rec = Recorder()
+    ask.render_view(view_of("retry"), owner_rec, owner=True)
+    owner_text = "\n".join(owner_rec.strings())
+    for wanted in ("Estimated cost $0.34", "an estimate at list prices", "$2 / $10 per million", "Tokens:"):
+        assert wanted in owner_text, wanted
     assert [c for c in rec.calls if c[0] == "expander"] and any(c[0] == "code" and c[2].get("language") == "sql" for c in rec.calls)
     assert "Approved by the reviewer" not in text and not [c for c in rec.calls if c[0] in ("success", "warning", "info")]
     withheld = Recorder()
@@ -403,6 +409,24 @@ def test_answer_first_layout_public_and_owner():
     failed = Recorder()
     ask.render_view(view_of("failed"), failed)
     assert failed.calls[0][0] == "error"
+
+
+def test_public_mode_never_renders_cost_anywhere():
+    for case in ("approved", "retry", "withheld", "cannot_answer", "failed"):
+        view = view_of(case)
+        saved = ask.example_from_view("Q?", view)  # a saved example carries the numbers, the screen must not show them
+        with tempfile.TemporaryDirectory() as tmp:
+            ask.save_example(saved, tmp)
+            shown = ask.load_examples(tmp)[0]["view"]
+        rec = Recorder()
+        ask.render_view(shown, rec)
+        text = "\n".join(rec.strings())
+        assert not any(w in text for w in ("Tokens", "Estimated cost", "cost", "$0.", "list prices", "per million")), case
+    with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
+        at = app_test().run()
+        at.session_state["shown"] = {"question": "Q", "view": view_of("retry"), "live": False}
+        at.run()
+        assert "Estimated cost" not in screen_text(at) and "Tokens:" not in screen_text(at)
 
 
 def test_fixtures_public_and_owner_all_statuses():
@@ -892,7 +916,8 @@ def test_screen_public_and_owner():
         at.session_state["shown"] = {"question": "Q", "view": view_of("approved"), "live": True}
         at.run()
         shown = screen_text(at)
-        assert "21.41%" in shown and "Approved by the reviewer" not in shown and "Estimated cost" in shown
+        assert "21.41%" in shown and "Approved by the reviewer" not in shown
+        assert "Estimated cost" not in shown and "Tokens:" not in shown and "list prices" not in shown
         assert not [b for b in at.button if b.label == "Save as example"], "public mode cannot save examples"
     with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=None):
         at = app_test().run()
@@ -901,6 +926,7 @@ def test_screen_public_and_owner():
         at.session_state["shown"] = {"question": "Q", "view": view_of("approved"), "live": True}
         at.run()
         assert [b for b in at.button if b.label == "Save as example"]
+        assert "Estimated cost" in screen_text(at), "owner mode keeps the cost line"
 
 
 def test_clicking_a_saved_example_needs_no_key_and_no_run():
