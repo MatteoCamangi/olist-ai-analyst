@@ -1,0 +1,425 @@
+{
+ "_note": "Synthetic results in the shape of the pipeline's result file and trace. Not real runs.",
+ "cases": {
+  "approved": {
+   "side": {
+    "config": {
+     "model": "claude-sonnet-5-5",
+     "docs": "full",
+     "brief": "full",
+     "scope": "marts",
+     "reviewer_model": "claude-sonnet-5-5",
+     "pipeline_max_retries": 1
+    },
+    "status": "approved",
+    "attempts": [
+     {
+      "attempt": 1,
+      "response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\",\n    \"Late means a later calendar day than the estimated date\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 21.41% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 19.8%\",\n      \"Third: SE at 15.2%\"\n    ],\n    \"metric_definition\": \"Late delivery rate: delivered orders that arrived on a later calendar day than the estimate, divided by delivered orders that have both dates.\"\n  }\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "approve",
+       "reason": "The answer matches the queries and the definition.",
+       "findings": []
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 41000,
+        "output_tokens": 3200,
+        "tool_calls": 3
+       },
+       "reviewer": {
+        "input_tokens": 18000,
+        "output_tokens": 700
+       }
+      }
+     }
+    ],
+    "shipped_response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\",\n    \"Late means a later calendar day than the estimated date\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 21.41% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 19.8%\",\n      \"Third: SE at 15.2%\"\n    ],\n    \"metric_definition\": \"Late delivery rate: delivered orders that arrived on a later calendar day than the estimate, divided by delivered orders that have both dates.\"\n  }\n}\n```",
+    "withheld": false,
+    "handoff": null,
+    "stakeholder_message": null,
+    "tokens": {
+     "analyst": {
+      "input_tokens": 41000,
+      "output_tokens": 3200,
+      "tool_calls": 3
+     },
+     "reviewer": {
+      "input_tokens": 18000,
+      "output_tokens": 700
+     }
+    }
+   },
+   "trace": [
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_11",
+     "sql": "SELECT customer_state, round(100.0 * avg(CAST(is_late AS INT)), 2) AS late_rate FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 3",
+     "attempt": 1
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_11",
+     "content": "customer_state\tlate_rate\nAL\t21.41\nMA\t19.8\nSE\t15.2\n(3 rows)",
+     "is_error": false,
+     "attempt": 1
+    }
+   ]
+  },
+  "retry": {
+   "side": {
+    "config": {
+     "model": "claude-sonnet-5-5",
+     "docs": "full",
+     "brief": "full",
+     "scope": "marts",
+     "reviewer_model": "claude-sonnet-5-5",
+     "pipeline_max_retries": 1
+    },
+    "status": "approved_after_retry",
+    "attempts": [
+     {
+      "attempt": 1,
+      "response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 23.93% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 21.0%\"\n    ],\n    \"metric_definition\": \"Late when delivered after the estimated timestamp.\"\n  }\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "revise",
+       "reason": "The late flag uses timestamps instead of calendar days.",
+       "findings": [
+        {
+         "check": "definitions",
+         "severity": "high",
+         "evidence": "Query 1 compares order_delivered_customer_date with order_estimated_delivery_date as timestamps.",
+         "fix": "Compare calendar dates, as docs/metrics.md defines the late flag."
+        }
+       ]
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 40000,
+        "output_tokens": 3000,
+        "tool_calls": 3
+       },
+       "reviewer": {
+        "input_tokens": 17000,
+        "output_tokens": 900
+       }
+      }
+     },
+     {
+      "attempt": 2,
+      "response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\",\n    \"Late means a later calendar day than the estimated date\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 21.41% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 19.8%\",\n      \"Third: SE at 15.2%\"\n    ],\n    \"metric_definition\": \"Late delivery rate: delivered orders that arrived on a later calendar day than the estimate, divided by delivered orders that have both dates.\"\n  }\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "approve",
+       "reason": "The answer matches the queries and the definition.",
+       "findings": []
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 52000,
+        "output_tokens": 3500,
+        "tool_calls": 3
+       },
+       "reviewer": {
+        "input_tokens": 19000,
+        "output_tokens": 700
+       }
+      }
+     }
+    ],
+    "shipped_response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\",\n    \"Late means a later calendar day than the estimated date\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 21.41% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 19.8%\",\n      \"Third: SE at 15.2%\"\n    ],\n    \"metric_definition\": \"Late delivery rate: delivered orders that arrived on a later calendar day than the estimate, divided by delivered orders that have both dates.\"\n  }\n}\n```",
+    "withheld": false,
+    "handoff": null,
+    "stakeholder_message": null,
+    "tokens": {
+     "analyst": {
+      "input_tokens": 92000,
+      "output_tokens": 6500,
+      "tool_calls": 6
+     },
+     "reviewer": {
+      "input_tokens": 36000,
+      "output_tokens": 1600
+     }
+    }
+   },
+   "trace": [
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_11",
+     "sql": "SELECT customer_state, round(100.0 * avg(CAST(is_late AS INT)), 2) AS late_rate FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 3",
+     "attempt": 1
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_11",
+     "content": "customer_state\tlate_rate\nAL\t23.93\nMA\t19.8\nSE\t15.2\n(3 rows)",
+     "is_error": false,
+     "attempt": 1
+    },
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_21",
+     "sql": "SELECT customer_state, round(100.0 * avg(CAST(is_late AS INT)), 2) AS late_rate FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 3",
+     "attempt": 2
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_21",
+     "content": "customer_state\tlate_rate\nAL\t21.41\nMA\t19.8\nSE\t15.2\n(3 rows)",
+     "is_error": false,
+     "attempt": 2
+    }
+   ]
+  },
+  "withheld": {
+   "side": {
+    "config": {
+     "model": "claude-sonnet-5-5",
+     "docs": "full",
+     "brief": "full",
+     "scope": "marts",
+     "reviewer_model": "claude-sonnet-5-5",
+     "pipeline_max_retries": 1
+    },
+    "status": "needs_human_review",
+    "attempts": [
+     {
+      "attempt": 1,
+      "response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 23.93% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 21.0%\"\n    ],\n    \"metric_definition\": \"Late when delivered after the estimated timestamp.\"\n  }\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "revise",
+       "reason": "The late flag uses timestamps instead of calendar days.",
+       "findings": [
+        {
+         "check": "definitions",
+         "severity": "high",
+         "evidence": "Query 1 compares order_delivered_customer_date with order_estimated_delivery_date as timestamps.",
+         "fix": "Compare calendar dates, as docs/metrics.md defines the late flag."
+        }
+       ]
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 40000,
+        "output_tokens": 3000,
+        "tool_calls": 3
+       },
+       "reviewer": {
+        "input_tokens": 17000,
+        "output_tokens": 900
+       }
+      }
+     },
+     {
+      "attempt": 2,
+      "response": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 23.93% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 21.0%\"\n    ],\n    \"metric_definition\": \"Late when delivered after the estimated timestamp.\"\n  }\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "revise",
+       "reason": "The late flag uses timestamps instead of calendar days.",
+       "findings": [
+        {
+         "check": "definitions",
+         "severity": "high",
+         "evidence": "Query 1 compares order_delivered_customer_date with order_estimated_delivery_date as timestamps.",
+         "fix": "Compare calendar dates, as docs/metrics.md defines the late flag."
+        }
+       ]
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 50000,
+        "output_tokens": 3300,
+        "tool_calls": 3
+       },
+       "reviewer": {
+        "input_tokens": 19000,
+        "output_tokens": 900
+       }
+      }
+     }
+    ],
+    "shipped_response": null,
+    "withheld": true,
+    "handoff": {
+     "answer": "Alagoas (AL) has the highest late delivery rate among customer states.\n\n```json\n{\n  \"status\": \"answered\",\n  \"assumptions\": [\n    \"Delivered orders only\"\n  ],\n  \"answer\": {\n    \"headline\": \"AL has the highest late delivery rate: 23.93% of delivered orders.\",\n    \"details\": [\n      \"Second: MA at 21.0%\"\n    ],\n    \"metric_definition\": \"Late when delivered after the estimated timestamp.\"\n  }\n}\n```",
+     "queries": [
+      "SELECT 1"
+     ],
+     "findings": [
+      {
+       "check": "definitions",
+       "severity": "high",
+       "evidence": "Query 1 compares order_delivered_customer_date with order_estimated_delivery_date as timestamps.",
+       "fix": "Compare calendar dates, as docs/metrics.md defines the late flag."
+      }
+     ]
+    },
+    "stakeholder_message": "A verified answer could not be produced. Two analyses were run. The automated review could not confirm the answer, and no figure is being shared. A human analyst will follow up with the full working.",
+    "tokens": {
+     "analyst": {
+      "input_tokens": 90000,
+      "output_tokens": 6300,
+      "tool_calls": 6
+     },
+     "reviewer": {
+      "input_tokens": 36000,
+      "output_tokens": 1800
+     }
+    }
+   },
+   "trace": [
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_11",
+     "sql": "SELECT customer_state, round(100.0 * avg(CAST(is_late AS INT)), 2) AS late_rate FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 3",
+     "attempt": 1
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_11",
+     "content": "customer_state\tlate_rate\nAL\t21.41\nMA\t19.8\nSE\t15.2\n(3 rows)",
+     "is_error": false,
+     "attempt": 1
+    },
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_21",
+     "sql": "SELECT customer_state, round(100.0 * avg(CAST(is_late AS INT)), 2) AS late_rate FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 3",
+     "attempt": 2
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_21",
+     "content": "customer_state\tlate_rate\nAL\t21.41\nMA\t19.8\nSE\t15.2\n(3 rows)",
+     "is_error": false,
+     "attempt": 2
+    }
+   ]
+  },
+  "cannot_answer": {
+   "side": {
+    "config": {
+     "model": "claude-sonnet-5-5",
+     "docs": "full",
+     "brief": "full",
+     "scope": "marts",
+     "reviewer_model": "claude-sonnet-5-5",
+     "pipeline_max_retries": 1
+    },
+    "status": "approved",
+    "attempts": [
+     {
+      "attempt": 1,
+      "response": "The data has no information about returned orders.\n\n```json\n{\n  \"status\": \"cannot_answer\",\n  \"assumptions\": [],\n  \"answer\": null,\n  \"reason\": \"The warehouse has order statuses such as delivered and canceled, but no return records, so returns cannot be counted.\"\n}\n```",
+      "analyst_exit": 0,
+      "review": {
+       "verdict": "approve",
+       "reason": "The answer matches the queries and the definition.",
+       "findings": []
+      },
+      "tokens": {
+       "analyst": {
+        "input_tokens": 30000,
+        "output_tokens": 1500,
+        "tool_calls": 2
+       },
+       "reviewer": {
+        "input_tokens": 12000,
+        "output_tokens": 500
+       }
+      }
+     }
+    ],
+    "shipped_response": "The data has no information about returned orders.\n\n```json\n{\n  \"status\": \"cannot_answer\",\n  \"assumptions\": [],\n  \"answer\": null,\n  \"reason\": \"The warehouse has order statuses such as delivered and canceled, but no return records, so returns cannot be counted.\"\n}\n```",
+    "withheld": false,
+    "handoff": null,
+    "stakeholder_message": null,
+    "tokens": {
+     "analyst": {
+      "input_tokens": 30000,
+      "output_tokens": 1500,
+      "tool_calls": 2
+     },
+     "reviewer": {
+      "input_tokens": 12000,
+      "output_tokens": 500
+     }
+    }
+   },
+   "trace": [
+    {
+     "event": "sql",
+     "turn": 1,
+     "tool_use_id": "tu_11",
+     "sql": "SELECT DISTINCT order_status FROM fct_orders",
+     "attempt": 1
+    },
+    {
+     "event": "tool_result",
+     "tool_use_id": "tu_11",
+     "content": "order_status\ndelivered\ncanceled\n(2 rows)",
+     "is_error": false,
+     "attempt": 1
+    }
+   ]
+  },
+  "failed": {
+   "side": {
+    "config": {
+     "model": "claude-sonnet-5-5",
+     "docs": "full",
+     "brief": "full",
+     "scope": "marts",
+     "reviewer_model": "claude-sonnet-5-5",
+     "pipeline_max_retries": 1
+    },
+    "status": "analyst_failed",
+    "attempts": [
+     {
+      "attempt": 1,
+      "response": null,
+      "analyst_exit": 1,
+      "review": null,
+      "tokens": {
+       "analyst": {
+        "input_tokens": 0,
+        "output_tokens": 0,
+        "tool_calls": 0
+       },
+       "reviewer": {
+        "input_tokens": 0,
+        "output_tokens": 0
+       }
+      }
+     }
+    ],
+    "shipped_response": null,
+    "withheld": false,
+    "handoff": null,
+    "stakeholder_message": null,
+    "tokens": {
+     "analyst": {
+      "input_tokens": 0,
+      "output_tokens": 0,
+      "tool_calls": 0
+     },
+     "reviewer": {
+      "input_tokens": 0,
+      "output_tokens": 0
+     }
+    }
+   },
+   "trace": []
+  }
+ }
+}

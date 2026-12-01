@@ -1,0 +1,187 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-01T17:35:23Z",
+  "question": "Is there a correlation between delivery time and review score?",
+  "view": {
+    "caveat": "Correlation does not prove cause; other factors, such as product quality or a gap between the estimated and actual delivery date, may also drive scores.",
+    "status": "approved_after_retry",
+    "badge": null,
+    "charts": [
+      {
+        "chart": {
+          "chart_type": "bar",
+          "title": "Average review score by delivery time",
+          "unit": "average review score (1 to 5)",
+          "x_unit": "",
+          "ordered": true,
+          "note": "",
+          "points": [
+            {
+              "label": "0-7 days",
+              "value": 4.412,
+              "series": null
+            },
+            {
+              "label": "8-14 days",
+              "value": 4.299,
+              "series": null
+            },
+            {
+              "label": "15-21 days",
+              "value": 4.117,
+              "series": null
+            },
+            {
+              "label": "22-28 days",
+              "value": 3.615,
+              "series": null
+            },
+            {
+              "label": "29+ days",
+              "value": 2.367,
+              "series": null
+            }
+          ]
+        },
+        "error": null
+      }
+    ],
+    "chart": {
+      "chart_type": "bar",
+      "title": "Average review score by delivery time",
+      "unit": "average review score (1 to 5)",
+      "x_unit": "",
+      "ordered": true,
+      "note": "",
+      "points": [
+        {
+          "label": "0-7 days",
+          "value": 4.412,
+          "series": null
+        },
+        {
+          "label": "8-14 days",
+          "value": 4.299,
+          "series": null
+        },
+        {
+          "label": "15-21 days",
+          "value": 4.117,
+          "series": null
+        },
+        {
+          "label": "22-28 days",
+          "value": 3.615,
+          "series": null
+        },
+        {
+          "label": "29+ days",
+          "value": 2.367,
+          "series": null
+        }
+      ]
+    },
+    "chart_error": null,
+    "prose": "Slower delivery goes with lower review scores. Across 95,824 delivered orders, the Pearson correlation is -0.33, which is moderate. The Spearman rank correlation is -0.23, which is weak. Scores fall sharply for orders that took more than four weeks to arrive.",
+    "headline": "Slower delivery goes with lower reviews: Pearson r = -0.33 across 95,824 delivered orders.",
+    "details": [
+      "Pearson correlation between delivery days and review score: -0.33 (moderate, negative) over 95,824 orders. It explains about 11.1% of the variation in scores.",
+      "Spearman rank correlation (average ranks for ties): -0.23 (weak, negative) over the same 95,824 orders. It explains about 5.5% of the rank variation. The relationship is not a straight line: scores fall mostly after about 3 weeks.",
+      "Average review score by delivery time: 0-7 days 4.41 (30,550 orders); 8-14 days 4.30 (37,775); 15-21 days 4.12 (16,054); 22-28 days 3.62 (6,311); 29+ days 2.37 (5,134).",
+      "Overall averages: 12.5 days to deliver and a review score of 4.16.",
+      "Correlation does not prove cause. These figures show association only."
+    ],
+    "metric_definition": "Pearson and Spearman correlation between calendar days from purchase to delivery and the latest review score, over delivered orders that have a delivery date and a review.",
+    "assumptions": [
+      "Population: delivered orders that have a delivery date and a review score (95,824 orders). Of 96,478 delivered orders, 8 have no delivery date and 646 have no review, and the rest are excluded.",
+      "Delivery time is calendar days from purchase to delivery to the customer. These count day boundaries, not 24-hour periods.",
+      "Review score is the latest review of the order.",
+      "Date range: no period filter. The included orders were purchased between 2016-09-15 and 2018-08-29. The sparse 2016 months and the partial Aug 2018 are included in the correlation.",
+      "Spearman uses average ranks for tied values.",
+      "The delivery-time groups (0-7, 8-14, 15-21, 22-28, 29+ days) were chosen by me for display."
+    ],
+    "cannot_answer": false,
+    "reason": "",
+    "stakeholder_message": "",
+    "sql": [
+      {
+        "attempt": 1,
+        "sql": "select count(*) n, corr(delivery_days, review_score) pearson, avg(delivery_days) avgd, avg(review_score) avgs from fct_orders where is_delivered and delivery_days is not null and review_score is not null",
+        "result": "n\tpearson\tavgd\tavgs\n95824\t-0.33391961538743725\t12.455345216229755\t4.155879529136751\n(1 row)",
+        "is_error": false
+      },
+      {
+        "attempt": 1,
+        "sql": "with t as (select delivery_days, review_score, rank() over (order by delivery_days) rd, rank() over (order by review_score) rs from fct_orders where is_delivered and delivery_days is not null and review_score is not null) select corr(rd,rs) spearman from t",
+        "result": "spearman\n-0.24661231445840873\n(1 row)",
+        "is_error": false
+      },
+      {
+        "attempt": 1,
+        "sql": "select case when delivery_days<=7 then '1: 0-7' when delivery_days<=14 then '2: 8-14' when delivery_days<=21 then '3: 15-21' when delivery_days<=28 then '4: 22-28' else '5: 29+' end b, count(*) n, round(avg(review_score),3) avg_score, round(avg(delivery_days),1) d from fct_orders where is_delivered and delivery_days is not null and review_score is not null group by 1 order by 1",
+        "result": "b\tn\tavg_score\td\n1: 0-7\t30550\t4.412\t5.0\n2: 8-14\t37775\t4.299\t10.6\n3: 15-21\t16054\t4.117\t17.5\n4: 22-28\t6311\t3.615\t24.5\n5: 29+\t5134\t2.367\t39.8\n(5 rows)",
+        "is_error": false
+      },
+      {
+        "attempt": 2,
+        "sql": "select count(*) n, corr(delivery_days, review_score) pearson, avg(delivery_days) avgd, avg(review_score) avgs, min(order_purchase_day) mn, max(order_purchase_day) mx from fct_orders where is_delivered and delivery_days is not null and review_score is not null",
+        "result": "n\tpearson\tavgd\tavgs\tmn\tmx\n95824\t-0.33391961538743725\t12.455345216229755\t4.155879529136751\t2016-09-15\t2018-08-29\n(1 row)",
+        "is_error": false
+      },
+      {
+        "attempt": 2,
+        "sql": "with t as (select delivery_days, review_score, avg(rk) over (partition by delivery_days) as dummy, 1 x from (select delivery_days, review_score, 1 rk from fct_orders where is_delivered and delivery_days is not null and review_score is not null)), b as (select delivery_days, review_score from fct_orders where is_delivered and delivery_days is not null and review_score is not null), rd as (select delivery_days, (min(r)+max(r))/2.0 ard from (select delivery_days, row_number() over (order by delivery_days) r from b) group by 1), rs as (select review_score, (min(r)+max(r))/2.0 ars from (select review_score, row_number() over (order by review_score) r from b) group by 1) select count(*) n, corr(ard, ars) spearman from b join rd using (delivery_days) join rs using (review_score)",
+        "result": "n\tspearman\n95824\t-0.23488565828877195\n(1 row)",
+        "is_error": false
+      },
+      {
+        "attempt": 2,
+        "sql": "select case when delivery_days<=7 then '1: 0-7' when delivery_days<=14 then '2: 8-14' when delivery_days<=21 then '3: 15-21' when delivery_days<=28 then '4: 22-28' else '5: 29+' end b, count(*) n, round(avg(review_score),3) avg_score, round(avg(delivery_days),1) d from fct_orders where is_delivered and delivery_days is not null and review_score is not null group by 1 order by 1",
+        "result": "b\tn\tavg_score\td\n1: 0-7\t30550\t4.412\t5.0\n2: 8-14\t37775\t4.299\t10.6\n3: 15-21\t16054\t4.117\t17.5\n4: 22-28\t6311\t3.615\t24.5\n5: 29+\t5134\t2.367\t39.8\n(5 rows)",
+        "is_error": false
+      }
+    ],
+    "reviewer": [
+      {
+        "attempt": 1,
+        "verdict": "revise",
+        "error": null,
+        "reason": "The headline Pearson figure matches query 1, but the Spearman coefficient comes from a rank() method that mishandles ties, so that supporting figure can't be trusted as stated.",
+        "findings": [
+          {
+            "check": "numbers",
+            "severity": "medium",
+            "evidence": "query 2 and \"rank() over (order by delivery_days) rd, rank() over (order by review_score) rs\"",
+            "fix": "rank() gives tied values the lowest rank rather than the average rank, and review_score has only 5 distinct values, so the result is not a true Spearman coefficient. Recompute with average ranks, or label the figure as an approximation. The text, details and 'weak' label for Spearman depend on this value."
+          },
+          {
+            "check": "assumptions",
+            "severity": "low",
+            "evidence": "\"Date range: all purchases in the dataset (2016-09-04 to 2018-10-17), with no period filter.\"",
+            "fix": "Note that 2016 and Aug to Oct 2018 are sparse or partial periods and are included in the correlation. Optionally add that delivery days are calendar-day boundary counts."
+          }
+        ]
+      },
+      {
+        "attempt": 2,
+        "verdict": "approve",
+        "error": null,
+        "reason": "The figures match the query results (n 95,824, Pearson -0.334, Spearman -0.235, group averages) and use the documented delivered-order definitions. The format is followed and the claims are supported.",
+        "findings": []
+      }
+    ],
+    "retry": {
+      "first_headline": "Slower delivery goes with lower reviews: Pearson r = -0.33 across 95,824 delivered orders.",
+      "revised_headline": "Slower delivery goes with lower reviews: Pearson r = -0.33 across 95,824 delivered orders.",
+      "n_findings": 2
+    },
+    "tokens": {
+      "analyst_in": 82435,
+      "analyst_out": 3251,
+      "reviewer_in": 31258,
+      "reviewer_out": 2724,
+      "tool_calls": 6
+    },
+    "cost_usd": 0.2871
+  }
+}

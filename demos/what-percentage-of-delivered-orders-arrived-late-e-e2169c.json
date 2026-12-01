@@ -1,0 +1,279 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-01T16:55:03Z",
+  "question": "What percentage of delivered orders arrived late each month?",
+  "view": {
+    "status": "approved",
+    "badge": null,
+    "charts": [
+      {
+        "chart": {
+          "chart_type": "line",
+          "title": "Late delivery rate by purchase month",
+          "unit": "%",
+          "x_unit": "",
+          "ordered": true,
+          "note": "Aug 2018 left out: partial month. 2016 left out: sparse",
+          "points": [
+            {
+              "label": "2017-01",
+              "value": 2.93,
+              "series": null
+            },
+            {
+              "label": "2017-02",
+              "value": 2.96,
+              "series": null
+            },
+            {
+              "label": "2017-03",
+              "value": 4.56,
+              "series": null
+            },
+            {
+              "label": "2017-04",
+              "value": 6.56,
+              "series": null
+            },
+            {
+              "label": "2017-05",
+              "value": 2.99,
+              "series": null
+            },
+            {
+              "label": "2017-06",
+              "value": 3.03,
+              "series": null
+            },
+            {
+              "label": "2017-07",
+              "value": 2.79,
+              "series": null
+            },
+            {
+              "label": "2017-08",
+              "value": 2.91,
+              "series": null
+            },
+            {
+              "label": "2017-09",
+              "value": 4.39,
+              "series": null
+            },
+            {
+              "label": "2017-10",
+              "value": 4.18,
+              "series": null
+            },
+            {
+              "label": "2017-11",
+              "value": 12.4,
+              "series": null
+            },
+            {
+              "label": "2017-12",
+              "value": 7.46,
+              "series": null
+            },
+            {
+              "label": "2018-01",
+              "value": 5.7,
+              "series": null
+            },
+            {
+              "label": "2018-02",
+              "value": 14.13,
+              "series": null
+            },
+            {
+              "label": "2018-03",
+              "value": 18.96,
+              "series": null
+            },
+            {
+              "label": "2018-04",
+              "value": 4.5,
+              "series": null
+            },
+            {
+              "label": "2018-05",
+              "value": 6.56,
+              "series": null
+            },
+            {
+              "label": "2018-06",
+              "value": 1.16,
+              "series": null
+            },
+            {
+              "label": "2018-07",
+              "value": 3.38,
+              "series": null
+            }
+          ]
+        },
+        "error": null
+      }
+    ],
+    "chart": {
+      "chart_type": "line",
+      "title": "Late delivery rate by purchase month",
+      "unit": "%",
+      "x_unit": "",
+      "ordered": true,
+      "note": "Aug 2018 left out: partial month. 2016 left out: sparse",
+      "points": [
+        {
+          "label": "2017-01",
+          "value": 2.93,
+          "series": null
+        },
+        {
+          "label": "2017-02",
+          "value": 2.96,
+          "series": null
+        },
+        {
+          "label": "2017-03",
+          "value": 4.56,
+          "series": null
+        },
+        {
+          "label": "2017-04",
+          "value": 6.56,
+          "series": null
+        },
+        {
+          "label": "2017-05",
+          "value": 2.99,
+          "series": null
+        },
+        {
+          "label": "2017-06",
+          "value": 3.03,
+          "series": null
+        },
+        {
+          "label": "2017-07",
+          "value": 2.79,
+          "series": null
+        },
+        {
+          "label": "2017-08",
+          "value": 2.91,
+          "series": null
+        },
+        {
+          "label": "2017-09",
+          "value": 4.39,
+          "series": null
+        },
+        {
+          "label": "2017-10",
+          "value": 4.18,
+          "series": null
+        },
+        {
+          "label": "2017-11",
+          "value": 12.4,
+          "series": null
+        },
+        {
+          "label": "2017-12",
+          "value": 7.46,
+          "series": null
+        },
+        {
+          "label": "2018-01",
+          "value": 5.7,
+          "series": null
+        },
+        {
+          "label": "2018-02",
+          "value": 14.13,
+          "series": null
+        },
+        {
+          "label": "2018-03",
+          "value": 18.96,
+          "series": null
+        },
+        {
+          "label": "2018-04",
+          "value": 4.5,
+          "series": null
+        },
+        {
+          "label": "2018-05",
+          "value": 6.56,
+          "series": null
+        },
+        {
+          "label": "2018-06",
+          "value": 1.16,
+          "series": null
+        },
+        {
+          "label": "2018-07",
+          "value": 3.38,
+          "series": null
+        }
+      ]
+    },
+    "chart_error": null,
+    "prose": "Late deliveries peaked at 19.0% of delivered orders in March 2018, and February 2018 (14.1%) and November 2017 (12.4%) were also high. June 2018 was the lowest month at 1.2%. The chart covers the 19-month trend window, January 2017 to July 2018.",
+    "headline": "Late deliveries peaked at 19.0% of delivered orders in March 2018; June 2018 was lowest at 1.2%.",
+    "details": [
+      "Other high months: February 2018 14.1% (926 of 6,555), November 2017 12.4% (904 of 7,288, the Black Friday month), December 2017 7.5%.",
+      "Most months from January to October 2017 were between 2.8% and 4.6%, except April 2017 at 6.6%. April 2018 was 4.5%, May 2018 6.6%, June 2018 1.2% and July 2018 3.4%.",
+      "March 2018: 1,328 late of 7,003 delivered orders with a delivery date.",
+      "Aug 2018 is a partial month (6.2%, 393 of 6,351) and is left out of the chart.",
+      "2016 is sparse and left out of the chart: Sep 2016 1 order (1 late), Oct 2016 265 orders (0.8% late), Dec 2016 1 order (0 late). No Nov 2016 orders appear.",
+      "November 2017 includes the Black Friday spike (2017-11-24), and Jan to Mar 2017 is marketplace ramp-up with small volumes.",
+      "The dataset does not show the causes of the late months."
+    ],
+    "metric_definition": "Late delivery rate = delivered orders (with a delivery date) whose delivery date was on a later calendar day than the estimated delivery date, divided by all delivered orders with a delivery date, by month of purchase.",
+    "assumptions": [
+      "Population: delivered orders with a delivery date, grouped by month of purchase",
+      "Late means delivered on a later calendar day than the estimated delivery date (compared as dates)",
+      "Chart covers the trend window Jan 2017 to Jul 2018. Aug 2018 is partial and is listed in the details only. Sept 2016 to Dec 2016 are sparse and are also listed in the details only",
+      "Monthly rates are association only; the data cannot show why a month had more late orders"
+    ],
+    "cannot_answer": false,
+    "reason": "",
+    "stakeholder_message": "",
+    "sql": [
+      {
+        "attempt": 1,
+        "sql": "SELECT order_purchase_month m, COUNT(is_late) eligible, COUNT(*) FILTER (WHERE is_late) late, ROUND(100.0*COUNT(*) FILTER (WHERE is_late)/COUNT(is_late),2) pct FROM fct_orders WHERE is_delivered GROUP BY 1 ORDER BY 1",
+        "result": "m\teligible\tlate\tpct\n2016-09-01\t1\t1\t100.0\n2016-10-01\t265\t2\t0.75\n2016-12-01\t1\t0\t0.0\n2017-01-01\t750\t22\t2.93\n2017-02-01\t1653\t49\t2.96\n2017-03-01\t2546\t116\t4.56\n2017-04-01\t2303\t151\t6.56\n2017-05-01\t3545\t106\t2.99\n2017-06-01\t3135\t95\t3.03\n2017-07-01\t3872\t108\t2.79\n2017-08-01\t4193\t122\t2.91\n2017-09-01\t4150\t182\t4.39\n2017-10-01\t4478\t187\t4.18\n2017-11-01\t7288\t904\t12.4\n2017-12-01\t5513\t411\t7.46\n2018-01-01\t7069\t403\t5.7\n2018-02-01\t6555\t926\t14.13\n2018-03-01\t7003\t1328\t18.96\n2018-04-01\t6798\t306\t4.5\n2018-05-01\t6749\t443\t6.56\n2018-06-01\t6096\t71\t1.16\n2018-07-01\t6156\t208\t3.38\n2018-08-01\t6351\t393\t6.19\n(23 rows)",
+        "is_error": false
+      }
+    ],
+    "reviewer": [
+      {
+        "attempt": 1,
+        "verdict": "approve",
+        "error": null,
+        "reason": "Every figure matches query 1, and the late definition (calendar dates), population (delivered orders with a delivery date) and month window follow the docs. Only a cosmetic wording issue remains.",
+        "findings": [
+          {
+            "check": "claims_beyond_data",
+            "severity": "low",
+            "evidence": "\"June 2018 was the lowest month at 1.2%.\"",
+            "fix": "Query 1 shows lower rates in the sparse 2016 months (Dec 2016 0.0%, Oct 2016 0.75%). Say 'lowest in the Jan 2017 to Jul 2018 window' in the text and headline so the claim matches the stated scope."
+          }
+        ]
+      }
+    ],
+    "retry": null,
+    "tokens": {
+      "analyst_in": 38072,
+      "analyst_out": 1883,
+      "reviewer_in": 15307,
+      "reviewer_out": 1410,
+      "tool_calls": 1
+    },
+    "cost_usd": 0.1397
+  }
+}

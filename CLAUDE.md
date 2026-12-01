@@ -8,6 +8,7 @@ Build and evaluate AI analyst agents on the Olist e-commerce dataset (DuckDB + d
 - Analyst (agent/analyst.py, brief agent/BRIEF.md): one model with one read-only `run_sql` tool (agent/sandbox.py). Answers in the format of evals/ANSWER_FORMAT.md.
 - Reviewer (agent/reviewer.py, brief agent/REVIEWER_BRIEF.md): one model call, no tools. Reads question, answer_schema, response and the analyst's queries with results, and returns approve, revise or reject with findings. It cannot query the warehouse and it shares its docs (docs/metrics.md, ANSWER_FORMAT.md) with the analyst, so it cannot catch errors those docs do not cover.
 - Pipeline (agent/pipeline.py): analyst -> reviewer -> on revise or reject one retry with the findings fed back -> still not approved (or reviewer failure) -> `needs_human_review`: the answer is withheld and a fixed message with no figures goes out.
+- Live demo (app/ask.py, Streamlit): runs the pipeline as a subprocess for one question and shows the result. Public mode (default) shows saved examples from demos/ and limits live questions; owner mode (`DEMO_MODE=owner`) has no limits and saves examples. It passes the pipeline only the environment it needs, shows all model text as plain text, never stores visitor questions, and never reads gold SQL, answer keys or hidden files.
 - Evals: evals/ (questions.yaml, grader, runner, gold queries) for the analyst and the pipeline; evals/reviewer/ for the reviewer.
 
 ## Workflow
@@ -37,6 +38,8 @@ Build and evaluate AI analyst agents on the Olist e-commerce dataset (DuckDB + d
 | `PIPELINE_MAX_RETRIES` | integer, default 1 | retries after revise or reject |
 | `PIPELINE_RESULT_FILE` | file path | side file with the handoff for withheld answers (default `pipeline_results/`, gitignored) |
 | `AGENT_TRACE_FILE` | file path | JSON-lines trace of the analyst's events |
+| `DEMO_MODE` | `public` (default), `owner` | app/ask.py only, not an agent setting: owner mode has no limits and can save examples to demos/ |
+| `DEMO_DAILY_CAP` | integer, default 10 | app/ask.py public mode: live questions per UTC day for everyone, counted in memory; an invalid value means 10 |
 
 ## Running
 From the repo root with the venv active. Details and flags: evals/README.md and evals/reviewer/README.md.
@@ -46,7 +49,8 @@ From the repo root with the venv active. Details and flags: evals/README.md and 
 - Reviewer eval (dev cases): `python evals/reviewer/run_reviewer_eval.py --label <label>`.
 - Pipeline eval (dev): `python evals/run_eval.py --split dev --label <label> --agent-cmd "python agent/pipeline.py"`.
 - Hidden runs: the same commands with `--split hidden ... --confirm-hidden`, only under the rules below.
-- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`.
+- Live demo: `streamlit run app/ask.py` (`DEMO_MODE=owner` for owner mode; live questions cost about $0.15 each).
+- Tests (no API calls): `python agent/test_agent.py`, `python agent/test_sandbox_lockdown.py`, `python app/test_ask.py`, `python agent/test_pipeline.py`, `python evals/test_grader.py`, `python evals/test_runner.py`, `python evals/reviewer/test_cases.py`, `python evals/reviewer/test_reviewer.py`.
 
 ## Rules that must not be broken
 - The default analyst prompt hash (sha256 5b29b55d...4e68; full value in agent/test_agent.py) must stay unchanged. A test checks it.
