@@ -223,6 +223,7 @@ __marimo__/
 .venv/
 data/raw/
 *.duckdb
+!demo/warehouse.duckdb
 .env
 dbt/target/
 dbt/logs/
