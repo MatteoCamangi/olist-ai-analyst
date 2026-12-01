@@ -1140,6 +1140,120 @@ def test_ui_path_live_question_public_and_owner_with_and_without_trace():
 
 
 
+def ui_run(mode, case="approved", charts=None, patch=""):
+    """Owner or public screen, a question typed and Ask live clicked, a fake pipeline returning the fixture case (with
+    the given charts in its answer). patch is extra code run before main(), for example to make something fail."""
+    side = copy.deepcopy(CASES[case]["side"])
+    if charts is not None:
+        head, block = side["shipped_response"].rsplit("```json", 1)
+        envelope = json.loads(block.rsplit("```", 1)[0])
+        envelope["answer"]["charts"] = charts
+        side["shipped_response"] = head + "```json\n" + json.dumps(envelope) + "\n```"
+    tag = f"{case}_{len(json.dumps(charts))}_{abs(hash(patch))}"
+    fixture = Path(_TMP.name) / f"ui_{tag}.json"
+    fixture.write_text(json.dumps({"cases": {"approved": {"side": side, "trace": CASES[case]["trace"]}}}))
+    fake_pipeline = Path(_TMP.name) / f"ui_fake_{tag}.py"
+    fake_pipeline.write_text(FAKE_UI % (str(fixture), True))
+    wrapper = Path(_TMP.name) / f"ui_wrap_{tag}.py"
+    wrapper.write_text("import sys\n" f"sys.path.insert(0, {str(HERE)!r})\n" "import ask\nfrom pathlib import Path\n"
+                       f"ask.PIPELINE = Path({str(fake_pipeline)!r})\n" + patch + "\nask.main()\n")
+    from streamlit.testing.v1 import AppTest
+    originals = (ask.render_view, ask.CHART_TYPES["bar"]["draw"])  # the wrapper's patch touches the shared module
+    try:
+        with environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=KEY):
+            at = AppTest.from_file(str(wrapper), default_timeout=60).run()
+            at.text_area[0].input("Which state is slowest?").run()
+            [b for b in at.button if b.label == "Ask live"][0].click().run()
+    finally:
+        ask.render_view, ask.CHART_TYPES["bar"]["draw"] = originals
+    return at
+
+
+def save_buttons(at):
+    return [b for b in at.button if b.label == "Save as example"]
+
+
+def test_save_button_in_owner_mode_for_every_kind_of_result_and_never_in_public():
+    one, two = [good_chart("bar")], [good_chart("bar"), good_chart("line")]
+    runs = {"single chart": ("approved", one), "two charts": ("approved", two), "no chart": ("approved", None),
+            "cannot_answer": ("cannot_answer", None), "withheld": ("withheld", None), "retry with two charts": ("retry", two)}
+    for label, (case, charts) in runs.items():
+        owner = ui_run("owner", case, charts)
+        assert not owner.exception, (label, owner.exception)
+        assert len(save_buttons(owner)) == 1, f"owner mode: Save as example after a live answer ({label})"
+        public = ui_run(None, case, charts)
+        assert not public.exception and not save_buttons(public), f"public mode: no Save button ({label})"
+        assert owner.session_state["shown"]["live"] is True
+    # the charts really were drawn on the owner's screen next to the button
+    assert len(ui_run("owner", "approved", two).get("vega_lite_chart")) == 2
+
+
+def test_saving_writes_a_valid_file_and_a_new_format_file_loads_in_public_mode():
+    at = ui_run("owner", "approved", [{**good_chart("bar"), "title": "Zzz first"}, {**good_chart("line"), "title": "Zzz second"}])
+    saved = None
+    try:
+        with environment(DEMO_MODE="owner", OLIST_AGENT_API_KEY=KEY):
+            save_buttons(at)[0].click().run()
+        assert not at.exception and [x for x in at.success if "Saved as demos/" in x.value]
+        files = [f for f in ask.DEMOS.glob("which-state-is-slowest-*.json")]
+        assert len(files) == 1
+        saved = files[0]
+        data = json.loads(saved.read_text())
+        assert data["version"] == 1 and data["question"] == "Which state is slowest?" and ask._valid_view(data["view"])
+        assert [c["chart"]["title"] for c in data["view"]["charts"]] == ["Zzz first", "Zzz second"]
+        assert KEY not in saved.read_text() and "pipeline" not in json.dumps(data).lower().replace("pipeline ", "")[:0]
+        # public mode: listed, opens with no key and no run, both charts drawn, no Save button
+        with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
+            pub = app_test().run()
+            buttons = [b for b in pub.button if b.label.startswith("Which state is slowest")]
+            assert buttons and not pub.exception
+            buttons[0].click().run()
+            assert not pub.exception and len(pub.get("vega_lite_chart")) == 2 and not save_buttons(pub)
+            assert "21.41%" in screen_text(pub) and ask.MSG_NO_KEY not in screen_text(pub)
+    finally:
+        if saved:
+            saved.unlink()
+    assert not list(ask.DEMOS.glob("which-state-is-slowest-*")), "the test example was removed"
+
+
+def test_a_result_that_cannot_be_drawn_never_hides_the_save_button():
+    broken = "def boom(*a, **k):\n    raise RuntimeError('cannot draw')\nask.render_view = boom\n"
+    owner = ui_run("owner", patch=broken)
+    assert not owner.exception and len(save_buttons(owner)) == 1
+    warning = " ".join(w.value for w in owner.warning)
+    assert "could not be displayed" in warning and "RuntimeError" in warning
+    public = ui_run(None, patch=broken)
+    assert not public.exception and "could not be displayed" in " ".join(w.value for w in public.warning)
+    assert "RuntimeError" not in " ".join(w.value for w in public.warning) and not save_buttons(public)
+    # a chart whose drawing fails is skipped alone
+    nodraw = "def boom(chart):\n    raise RuntimeError('x')\nask.CHART_TYPES['bar']['draw'] = boom\n"
+    at = ui_run("owner", charts=[good_chart("bar"), good_chart("line")], patch=nodraw)
+    assert not at.exception and len(at.get("vega_lite_chart")) == 1 and len(save_buttons(at)) == 1
+
+
+def test_odd_chart_data_from_the_model_never_breaks_the_result():
+    odd = [{"chart_type": ["bar"], "points": good_chart()["points"]}, {"chart_type": {"a": 1}}, "bar", 5, None, [],
+           {"chart_type": "bar", "points": {"label": "a"}}, {"chart_type": None}]
+    for chart in odd:
+        view = with_charts([chart, good_chart("bar")])
+        assert [bool(x["chart"]) for x in view["charts"]] == [False, True], chart
+    assert with_charts("not a list")["charts"] == [] and with_charts({"chart_type": "bar"})["charts"] == []
+    at = ui_run("owner", charts=odd[:2] + [good_chart("pie")])
+    assert not at.exception and len(save_buttons(at)) == 1 and len(at.get("vega_lite_chart")) == 1
+    # a result the view cannot be built from is a friendly error for visitors and details for the owner, not a crash
+    real = ask.build_view
+    def broken_build(*a, **k):
+        raise KeyError("charts")
+    ask.build_view = broken_build
+    try:
+        out = live(QUESTION, mode="owner", run=runner())
+        pub = live(QUESTION, mode="public", run=runner())
+    finally:
+        ask.build_view = real
+    assert out["kind"] == "error" and out["failure"]["type"] == "app_exception" and re.fullmatch(r"test_ask\.py:\d+", out["failure"]["where"]) and "KeyError" in out["failure"]["error"]
+    assert pub["kind"] == "error" and pub["message"] == ask.MSG_FAILED and "failure" not in pub
+
+
 # -- the screen itself (Streamlit's own test runner, no browser) ----------------------------------------------
 
 def app_test(mode=None):

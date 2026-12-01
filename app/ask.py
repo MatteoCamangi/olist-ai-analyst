@@ -416,11 +416,17 @@ def start_live(question, mode, session, env, daily, lock, runner=None, on_progre
         if held:
             lock.release()
     failure = result.get("failure") if isinstance(result.get("failure"), dict) else None
-    if not result.get("ok"):
+    outcome = None
+    if result.get("ok"):
+        try:
+            outcome = {"kind": "ok", "message": "", "view": build_view(result["side"], result["trace"], (env.get(KEY_ENV),))}
+        except Exception as exc:  # a result the screen cannot be built from: one friendly line, details for the owner
+            failure = failure_info("app_exception", env=env, question=question,
+                                   error=f"{type(exc).__name__}: {exc}", where=_raised_at(exc))
+            result = {"ok": False, "message": MSG_FAILED}
+    if outcome is None:
         failure = failure or failure_info("app_exception", env=env, question=question, error="the run returned no result")
         outcome = {"kind": "error", "message": result.get("message") or MSG_FAILED, "view": None}
-    else:
-        outcome = {"kind": "ok", "message": "", "view": build_view(result["side"], result["trace"], (env.get(KEY_ENV),))}
     if failure:
         log.warning("live run failed (%s mode)\n%s", mode, failure_text(failure))  # scrubbed, no question text
         if not public:
@@ -528,7 +534,7 @@ pretty = lambda s: s.replace("_", " ")[:1].upper() + s.replace("_", " ")[1:]
 def validate_chart(data, secrets=()):
     """(clean chart, None) or (None, reason). Driven by CHART_TYPES: kind cat = {label, value, series?} points, xy =
     {x, y, label?}; series is no / optional / required; nonneg for parts of a whole and stacks."""
-    spec = CHART_TYPES.get(data.get("chart_type")) if isinstance(data, dict) else None
+    spec = CHART_TYPES.get(data.get("chart_type")) if isinstance(data, dict) and isinstance(data.get("chart_type"), str) else None
     if spec is None:
         return None, "unknown chart type"
     pts = data.get("points")
@@ -679,13 +685,19 @@ def draw_chart(chart, st, error=None, owner=False):
         if chart is None or not _chart_ok(chart):
             raise ValueError(error or "")
         figure, note = CHART_TYPES[chart["chart_type"]]["draw"](chart)
+        figure.to_dict()  # the checks Streamlit runs on it, here, so a broken chart is skipped like an invalid one
     except Exception as exc:
         if owner and (error or str(exc)):
             st.caption(f"No chart drawn: {error or 'it could not be drawn'}")
         return
     if chart["title"]:
         st.text(chart["title"])
-    st.altair_chart(figure, use_container_width=True, theme=None)
+    try:
+        st.altair_chart(figure, use_container_width=True, theme=None)
+    except Exception:  # whatever the chart does, the rest of the page (and the owner's Save button) is still shown
+        if owner:
+            st.caption("No chart drawn: it could not be shown")
+        return
     if chart.get("note"):
         st.caption(md_plain(chart["note"], 200))  # the analyst's own words about periods left out, as typed
     for line in (note, CHART_NOTE):
@@ -920,7 +932,10 @@ def main():
         st.divider()
         st.markdown("**Question**")
         st.text(shown["question"])
-        render_view(shown["view"], st, owner=owner)
+        try:
+            render_view(shown["view"], st, owner=owner)
+        except Exception as exc:  # a result that cannot be drawn must not hide the owner's Save button
+            st.warning("This result could not be displayed." + (f" ({type(exc).__name__} at {_raised_at(exc)})" if owner else ""))
         if owner and shown["live"]:
             if st.button("Save as example"):
                 try:
