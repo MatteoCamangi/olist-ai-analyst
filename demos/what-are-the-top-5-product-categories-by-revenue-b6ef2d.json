@@ -1,0 +1,135 @@
+{
+  "version": 1,
+  "saved_at": "2026-12-01T16:52:03Z",
+  "question": "What are the top 5 product categories by revenue?",
+  "view": {
+    "status": "approved",
+    "badge": null,
+    "charts": [
+      {
+        "chart": {
+          "chart_type": "bar",
+          "title": "Top 5 product categories by revenue (delivered orders)",
+          "unit": "R$",
+          "x_unit": "",
+          "ordered": false,
+          "note": "",
+          "points": [
+            {
+              "label": "Health and beauty",
+              "value": 1233131.72,
+              "series": null
+            },
+            {
+              "label": "Watches and gifts",
+              "value": 1166176.98,
+              "series": null
+            },
+            {
+              "label": "Bed, bath and table",
+              "value": 1023434.76,
+              "series": null
+            },
+            {
+              "label": "Sports and leisure",
+              "value": 954852.55,
+              "series": null
+            },
+            {
+              "label": "Computers and accessories",
+              "value": 888724.61,
+              "series": null
+            }
+          ]
+        },
+        "error": null
+      }
+    ],
+    "chart": {
+      "chart_type": "bar",
+      "title": "Top 5 product categories by revenue (delivered orders)",
+      "unit": "R$",
+      "x_unit": "",
+      "ordered": false,
+      "note": "",
+      "points": [
+        {
+          "label": "Health and beauty",
+          "value": 1233131.72,
+          "series": null
+        },
+        {
+          "label": "Watches and gifts",
+          "value": 1166176.98,
+          "series": null
+        },
+        {
+          "label": "Bed, bath and table",
+          "value": 1023434.76,
+          "series": null
+        },
+        {
+          "label": "Sports and leisure",
+          "value": 954852.55,
+          "series": null
+        },
+        {
+          "label": "Computers and accessories",
+          "value": 888724.61,
+          "series": null
+        }
+      ]
+    },
+    "chart_error": null,
+    "prose": "The top category by revenue is health and beauty, at R$ 1,233,132. The five leading categories together make up 39.8% of all revenue.",
+    "headline": "Health and beauty is the top category by revenue at R$ 1,233,132, 9.3% of all delivered-order revenue.",
+    "details": [
+      "1. Health and beauty: R$ 1,233,132 (9.3% of revenue, 9,465 items sold).",
+      "2. Watches and gifts: R$ 1,166,177 (8.8%, 5,859 items).",
+      "3. Bed, bath and table: R$ 1,023,435 (7.7%, 10,953 items).",
+      "4. Sports and leisure: R$ 954,853 (7.2%, 8,431 items).",
+      "5. Computers and accessories: R$ 888,725 (6.7%, 7,644 items).",
+      "Together the top 5 account for R$ 5,266,321, or 39.8% of the total of R$ 13,221,498.",
+      "Furniture and decor is next at R$ 711,928 (5.4%).",
+      "Ranking by number of items sold would give a different order. Bed, bath and table sells the most items of these five, and watches and gifts the fewest."
+    ],
+    "metric_definition": "Revenue is the sum of item price, excluding freight, on delivered orders, grouped by product category. Shares are divided by total delivered-order revenue of R$ 13,221,498. It is gross: no refunds, costs or commission are available.",
+    "assumptions": [
+      "Revenue is the sum of item price (freight excluded) on delivered orders only, so canceled, shipped and unavailable orders are left out.",
+      "Total revenue is R$ 13,221,498, and shares use this total as the denominator, including items with no category ('unknown').",
+      "Volume is counted as item rows, because the dataset has no quantity column.",
+      "Revenue is gross. The dataset has no refund, cost or commission data.",
+      "The period covers all delivered orders in the dataset, from 2016-09-04 to 2018-10-17. Late 2016 and Aug to Oct 2018 are sparse or partial.",
+      "Category names are the English names from the dataset, shown here in plain words."
+    ],
+    "cannot_answer": false,
+    "reason": "",
+    "stakeholder_message": "",
+    "sql": [
+      {
+        "attempt": 1,
+        "sql": "WITH t AS (SELECT sum(item_price) tot FROM fct_order_items WHERE is_delivered) SELECT product_category_name_en, round(sum(item_price),2) rev, count(*) items, round(100*sum(item_price)/(SELECT tot FROM t),2) share, (SELECT tot FROM t) tot FROM fct_order_items WHERE is_delivered GROUP BY 1 ORDER BY 2 DESC LIMIT 6",
+        "result": "product_category_name_en\trev\titems\tshare\ttot\nhealth_beauty\t1233131.72\t9465\t9.33\t13221498.110013623\nwatches_gifts\t1166176.98\t5859\t8.82\t13221498.110013623\nbed_bath_table\t1023434.76\t10953\t7.74\t13221498.110013623\nsports_leisure\t954852.55\t8431\t7.22\t13221498.110013623\ncomputers_accessories\t888724.61\t7644\t6.72\t13221498.110013623\nfurniture_decor\t711927.69\t8160\t5.38\t13221498.110013623\n(6 rows)",
+        "is_error": false
+      }
+    ],
+    "reviewer": [
+      {
+        "attempt": 1,
+        "verdict": "approve",
+        "error": null,
+        "reason": "Top-5 figures, shares and the 39.8% combined share match query 1 and the delivered-only revenue definition. The response follows the format spec and states its assumptions.",
+        "findings": []
+      }
+    ],
+    "retry": null,
+    "tokens": {
+      "analyst_in": 37909,
+      "analyst_out": 1313,
+      "reviewer_in": 14825,
+      "reviewer_out": 823,
+      "tool_calls": 1
+    },
+    "cost_usd": 0.1268
+  }
+}
