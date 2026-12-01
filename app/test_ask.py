@@ -396,8 +396,13 @@ def scatter_chart(n=3):
             "points": [{"x": i, "y": 2 * i + 1, "label": f"p{i}"} for i in range(n)]}
 
 
+def funnel_chart(values=(1000, 800, 640, 100), **extra):
+    return {"chart_type": "funnel", "title": "Order funnel", "unit": "orders",
+            "points": [{"label": f"step_{i}", "value": v} for i, v in enumerate(values)], **extra}
+
+
 def valid_fixtures():
-    return {"bar": good_chart("bar"), "line": good_chart("line"), "pie": good_chart("pie"),
+    return {"funnel": funnel_chart(), "bar": good_chart("bar"), "line": good_chart("line"), "pie": good_chart("pie"),
             "grouped_bar": series_chart("grouped_bar"), "stacked_bar": series_chart("stacked_bar"), "scatter": scatter_chart()}
 
 
@@ -556,6 +561,72 @@ def test_chart_validation():
     for bad in (None, "x", {}, {"chart_type": "donut", "points": good_chart()["points"]}, {**good_chart(), "chart_type": "pie "}):
         assert ask.validate_chart(bad)[0] is None
     assert ask.chart_from({**good_chart(), "title": "t SECRETVALUE1"}, ("SECRETVALUE1",))["title"] == "t [redacted]"
+
+
+def test_funnel_chart():
+    chart = ask.chart_from(funnel_chart())
+    assert chart["chart_type"] == "funnel" and chart["ordered"] is True, "the app sets ordered"
+    assert [p["value"] for p in chart["points"]] == [1000, 800, 640, 100], "kept in the given order"
+    rec = drawn(funnel_chart())
+    charts = [c for c in rec.calls if c[0] == "altair_chart"]
+    assert len(charts) == 1
+    d = charts[0][1][0].to_dict()
+    data = d["datasets"][d["data"]["name"]] if "data" in d else d["datasets"][next(iter(d["datasets"]))]
+    assert [r["label"] for r in data] == ["Step 0", "Step 1", "Step 2", "Step 3"], "funnel order, not sorted"
+    assert [r["text"] for r in data] == ["1,000 (100.0%)", "800 (80.0%)", "640 (64.0%)", "100 (10.0%)"]
+    assert [r["from_previous"] for r in data] == ["-", "80.0%", "80.0%", "15.6%"], "step-to-step conversion"
+    layers = d["layer"]
+    assert layers[0]["mark"]["type"] == "bar" and layers[0]["mark"]["color"] == ask.PALETTE[0], "one colour"
+    assert layers[0]["encoding"]["y"]["type"] == "nominal" and layers[0]["encoding"]["y"]["sort"] == [r["label"] for r in data], "horizontal, given order"
+    assert layers[1]["mark"]["type"] == "text" and layers[1]["encoding"]["text"]["field"] == "text"
+    assert {t["title"] for t in layers[0]["encoding"]["tooltip"]} == {"Step", "Count", "Of the first step", "From the previous step"}
+    captions = rec.strings(("caption",))
+    assert any("Percentages are computed by the app" in c for c in captions) and ask.CHART_NOTE in captions
+    # equal steps and a small rise within tolerance stay a funnel
+    assert ask.chart_from(funnel_chart((100, 100, 50)))["chart_type"] == "funnel"
+    assert ask.chart_from(funnel_chart((1000, 1005, 500)))["chart_type"] == "funnel"
+    assert ask.chart_from(funnel_chart((100, 0, 0)))["chart_type"] == "funnel", "zero steps are allowed after the first"
+    assert ask.chart_from(funnel_chart(tuple(range(80, 0, -10))))["chart_type"] == "funnel" and ask.chart_from(funnel_chart((8, 7, 6, 5, 4, 3, 2, 1)))
+
+
+def test_funnel_that_grows_falls_back_to_ordered_bars_and_bad_funnels_draw_nothing():
+    rising = ask.chart_from(funnel_chart((100, 150, 60)))
+    assert rising["chart_type"] == "bar" and rising["ordered"] is True, "values that increase: an ordinary ordered bar chart"
+    rec = drawn(funnel_chart((100, 150, 60)))
+    spec, rows = spec_of(rec)
+    assert spec["mark"]["type"] == "bar" and [r["label"] for r in rows] == ["Step 0", "Step 1", "Step 2"], "given order, not sorted"
+    assert {r["colour"] for r in rows} == {ask.PALETTE[0]}, "one colour"
+    assert not any("computed by the app" in c for c in rec.strings(("caption",)))
+    assert ask.chart_from(rising)["chart_type"] == "bar", "a saved fallback validates again"
+    nine = funnel_chart((900, 800, 700, 600, 500, 400, 300, 200, 100))
+    assert ask.validate_chart(nine)[0] is None and ask.validate_chart(nine)[1], "too many steps"
+    assert ask.chart_from(funnel_chart((900, 800, 700, 600, 500, 400, 300, 200))) is not None, "8 steps are fine"
+    for bad in (funnel_chart((100, -5, 3)), funnel_chart((0, 0, 0)), funnel_chart((100,)), funnel_chart((100, float("nan"))),
+                {**funnel_chart(), "points": [{"label": "a", "value": 10, "series": "x"}, {"label": "b", "value": 5}]},
+                {**funnel_chart(), "points": [{"label": "a", "value": 10}, {"label": "a", "value": 5}]}):
+        rec = drawn(bad)
+        assert ask.validate_chart(bad)[0] is None and not [c for c in rec.calls if c[0] == "altair_chart"], bad
+    owner = drawn(funnel_chart((100, -5, 3)), owner=True)
+    assert "No chart drawn: values must not be negative" in " ".join(owner.strings(("caption",)))
+
+
+def test_funnel_instructions_and_old_examples_still_load():
+    text = ask.CHART["chart_type"]
+    for wanted in ("funnel", "sequential stages where each step is a subset of the previous one", "2 to 8 steps", "largest first",
+                   "define each step in details", "has a delivery date", "use the caveat for recent periods",
+                   "not had time to reach later steps", "browsing or cart funnel", "say so in the answer instead of building a different one"):
+        assert wanted in text, wanted
+    import yaml
+    assert yaml.safe_load(yaml.safe_dump(ask.ANSWER_SCHEMA)) == ask.ANSWER_SCHEMA
+    # a saved example from before funnels (bar chart, no label, no caveat) still loads and renders
+    old = {k: v for k, v in with_chart(good_chart("bar")).items() if k not in ("caveat", "charts", "chart_error")}
+    with tempfile.TemporaryDirectory() as tmp:
+        ask.save_example(ask.example_from_view("Old question?", old), tmp)
+        loaded = ask.load_examples(tmp)
+    assert len(loaded) == 1
+    rec = Recorder()
+    ask.render_view(loaded[0]["view"], rec)
+    assert len(specs_of(rec)) == 1
 
 
 def test_chart_limits():

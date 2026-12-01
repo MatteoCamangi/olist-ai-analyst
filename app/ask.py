@@ -63,11 +63,17 @@ CORRELATION_RULE = ("For a correlation, state the coefficient and its type (Pear
                     "explicitly that correlation does not prove cause.")
 DATASET_RULE = ('Say "the dataset", never "marts" or a table or schema name, in explanations and when you cannot answer.')
 CHART = {  # one item of answer.charts (answer.chart_data, one chart with the same fields, is still read for saved examples)
-    "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter; use only these. bar: rankings "
+    "chart_type": ("One of bar | line | pie | grouped_bar | stacked_bar | scatter | funnel; use only these. bar: rankings "
                    "and comparisons of 3 or more groups. line: trends over time, oldest first (one line per "
                    "series if there are several). pie: non-negative parts of one whole. grouped_bar and "
                    "stacked_bar: comparing groups across a second dimension (every point needs a series). "
-                   "scatter: the relationship between two measures (points are {x, y, label}). When the user "
+                   "scatter: the relationship between two measures (points are {x, y, label}). funnel: only for "
+                   "sequential stages where each step is a subset of the previous one (2 to 8 steps, largest first, "
+                   "in funnel order, for example orders placed, then delivered, then reviewed); define each step in "
+                   "details (for example \"has a delivery date\") and use the caveat for recent periods that had not "
+                   "had time to reach later steps. If the data cannot support the funnel the user asked for (for "
+                   "example a browsing or cart funnel), say so in the answer instead of building a different one. "
+                   "When the user "
                    "does not name a type, pick the one that best fits the data. Fill charts whenever the user asks "
                    "for a chart or graph, and on your own when one of these fits the answer; otherwise set charts "
                    "to null. Draw one chart per thing the user asks for (up to 3), each one a separate chart in the "
@@ -556,7 +562,7 @@ def validate_chart(data, secrets=()):
     pts = data.get("points")
     if not isinstance(pts, list) or not all(isinstance(p, dict) for p in pts):
         return None, "points are not a list of objects"
-    if not 2 <= len(pts) <= (MAX_SCATTER if spec["kind"] == "xy" else MAX_CATEGORIES * MAX_SERIES):
+    if not 2 <= len(pts) <= (MAX_SCATTER if spec["kind"] == "xy" else spec.get("max", MAX_CATEGORIES * MAX_SERIES)):
         return None, "wrong number of points"
     out, c = [], lambda t, n=60: clean(t, secrets, n)
     for p in pts:
@@ -584,8 +590,15 @@ def validate_chart(data, secrets=()):
             return None, "needs at least 2 series"
         if spec["total"] and sum(p["value"] for p in out) <= 0:
             return None, "values do not add up to a whole"
-    return {"chart_type": data["chart_type"], "title": c(data.get("title"), 120), "unit": c(data.get("unit"), 40),
-            "x_unit": c(data.get("x_unit"), 40), "ordered": data.get("ordered") is True,
+    kind, ordered = data["chart_type"], data.get("ordered") is True
+    if kind == "funnel":  # steps may not grow (1% tolerance); otherwise it is an ordinary ordered bar chart
+        if any(b["value"] > a["value"] * 1.01 for a, b in zip(out, out[1:])):
+            kind = "bar"
+        elif out[0]["value"] <= 0:
+            return None, "the first funnel step must be above zero"
+        ordered = True
+    return {"chart_type": kind, "title": c(data.get("title"), 120), "unit": c(data.get("unit"), 40),
+            "x_unit": c(data.get("x_unit"), 40), "ordered": ordered,
             "note": c(data.get("note"), 200) if isinstance(data.get("note"), str) else "", "points": out}, None
 
 
@@ -661,6 +674,23 @@ def _grouped(stacked):
     return draw
 
 
+def draw_funnel(chart):  # bars in the given order, one colour; counts and percentages computed here, not by the analyst
+    pts = _pts(chart)
+    first, labels = pts[0]["value"], [p["label"] for p in pts]
+    num = lambda v: f"{v:,.0f}" if float(v).is_integer() else f"{v:,.2f}"
+    rows = [{"label": p["label"], "value": p["value"], "count": num(p["value"]), "of_first": f"{100 * p['value'] / first:.1f}%",
+             "from_previous": "-" if i == 0 else (f"{100 * p['value'] / pts[i - 1]['value']:.1f}%" if pts[i - 1]["value"] else "-"),
+             "text": f"{num(p['value'])} ({100 * p['value'] / first:.1f}%)"} for i, p in enumerate(pts)]
+    base, alt = _base(rows, 44 * len(rows) + 30)
+    y = alt.Y("label:N", sort=labels, title=None, axis=alt.Axis(labelLimit=0))
+    x = alt.X("value:Q", axis=_vaxis(alt, chart["unit"]), scale=alt.Scale(domain=[0, max(p["value"] for p in pts) * 1.35]))
+    tip = [alt.Tooltip("label", title="Step"), alt.Tooltip("count", title="Count"), alt.Tooltip("of_first", title="Of the first step"),
+           alt.Tooltip("from_previous", title="From the previous step")]
+    bars = base.mark_bar(color=PALETTE[0]).encode(y=y, x=x, tooltip=tip)
+    text = base.mark_text(align="left", dx=5, color="#222222").encode(y=y, x=x, text="text:N")
+    return bars + text, "Percentages are computed by the app: each step as a share of the first step, with the conversion from the previous step in the tooltip."
+
+
 def draw_scatter(chart):
     base, alt = _base(chart["points"])
     return base.mark_circle(size=70, color=PALETTE[0]).encode(
@@ -692,6 +722,7 @@ CHART_TYPES = {  # kind, series rule, values must be >= 0, values must add up to
     "grouped_bar": dict(kind="cat", series="required", nonneg=False, total=False, draw=_grouped(False)),
     "stacked_bar": dict(kind="cat", series="required", nonneg=True, total=False, draw=_grouped(True)),
     "scatter": dict(kind="xy", series="no", nonneg=False, total=False, draw=draw_scatter),
+    "funnel": dict(kind="cat", series="no", nonneg=True, total=False, draw=draw_funnel, max=8),
 }
 
 
