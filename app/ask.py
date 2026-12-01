@@ -117,6 +117,16 @@ CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field
 NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
           "results of graded runs are in the README.")
 README_URL = "https://github.com/MatteoCamangi/olist-ai-analyst#readme"
+# Static CSS (no visitor or model text in it). Streamlit buttons are one line with an ellipsis; the saved-question buttons
+# (keys example_0, example_1, ... give them the class st-key-example_N) wrap their text and grow in height. Ask live and
+# every other button are untouched.
+SAVED_QUESTION_CSS = """<style>
+[class*="st-key-example_"] button { height: auto; min-height: 2.5rem; padding-top: 0.5rem; padding-bottom: 0.5rem;
+  justify-content: flex-start; text-align: left; }
+[class*="st-key-example_"] button, [class*="st-key-example_"] button * { white-space: normal !important;
+  overflow: visible !important; text-overflow: clip !important; text-align: left; overflow-wrap: anywhere; }
+[class*="st-key-example_"] button p { margin: 0; }
+</style>"""
 AI_CAPTION = "AI-generated, can be wrong"
 LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
@@ -966,8 +976,10 @@ def main():
         if examples:
             st.subheader("Saved questions")
             st.caption("Click one to see the saved answer instantly.")
+            st.markdown(SAVED_QUESTION_CSS, unsafe_allow_html=True)
             for i, ex in enumerate(examples):
-                if st.button(plain_label(ex["label"]), key=f"example_{i}", help="A saved result, not a live run", width="stretch"):
+                if st.button(plain_label(ex["label"]), key=f"example_{i}",
+                             help=md_plain(ex["question"], OWNER_MAX_QUESTION_CHARS), width="stretch"):
                     st.session_state["shown"] = {"question": ex["question"], "view": ex["view"], "live": False}
                     st.session_state.pop("message", None)
                     st.session_state.pop("failure", None)

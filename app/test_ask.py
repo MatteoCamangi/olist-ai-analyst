@@ -1450,6 +1450,37 @@ def test_example_buttons_with_and_without_a_label():
         assert long_saved["question"] == LONG_QUESTION[:ask.OWNER_MAX_QUESTION_CHARS]
 
 
+def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped_css():
+    quirky = "What is 5% of **all** orders [here](http://x.example) in São Paulo?"
+    with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=None):
+        write_examples(tmp)
+        ask.save_example(ask.example_from_view(quirky, view_of("approved")), tmp)
+        questions = {e["question"]: e["label"] for e in ask.load_examples(tmp)}
+        assert LONG_QUESTION in questions and quirky in questions
+        at = wrapped_main().run()
+        assert not at.exception
+        by_label = {b.label: b for b in at.button}
+        for question, label in questions.items():
+            button = by_label[ask.plain_label(label)]
+            assert button.proto.help == ask.md_plain(question, ask.OWNER_MAX_QUESTION_CHARS), "the full question as the tooltip"
+            if label == question:  # no label: the button shows the whole question, never cut
+                assert ask.plain_label(question).replace("\\", "") == question and not button.label.endswith("...")
+        assert by_label["Slowest state"].proto.help.startswith("Which state has the slowest deliveries")
+        assert by_label[ask.plain_label(LONG_QUESTION)].proto.help.replace("\\", "") == " ".join(LONG_QUESTION.split())
+        shown_quirky = by_label[ask.plain_label(quirky)].proto.help
+        assert "[here](" not in shown_quirky and "\\*\\*all\\*\\*" in shown_quirky, "the tooltip is escaped, so it reads as typed"
+        # the CSS: static, scoped to the saved-question buttons, and it never carries any question text
+        css = [m.value for m in at.markdown if "<style>" in str(m.value)]
+        assert css == [ask.SAVED_QUESTION_CSS]
+        for wanted in ("white-space: normal", "text-align: left", "height: auto", "text-overflow: clip", "overflow: visible"):
+            assert wanted in ask.SAVED_QUESTION_CSS, wanted
+        assert all(sel.strip().startswith('[class*="st-key-example_"]') for sel in re.findall(r"([^{}]+)\{", ask.SAVED_QUESTION_CSS.replace("<style>", "").replace(",\n", ",")) for sel in sel.split(",") if sel.strip())
+        assert not re.search(r"(?m)^\s*(button|\.stButton|\[data-testid)", ask.SAVED_QUESTION_CSS), "other buttons are not touched"
+        for text in list(questions) + [quirky, "Ask live"]:
+            assert text not in ask.SAVED_QUESTION_CSS
+        assert [b.key for b in at.button if b.key and b.key.startswith("example_")] and not any(b.key and b.key.startswith("example_") for b in at.button if b.label == "Ask live")
+
+
 def test_ai_caption_notice_and_owner_save_label_and_tooltip():
     for mode in (None, "owner"):
         with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
