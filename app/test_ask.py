@@ -903,7 +903,7 @@ def test_screen_public_and_owner():
         at = app_test().run()
         assert not at.exception, at.exception
         text = screen_text(at)
-        assert "Ask the Olist analyst" in text and "not graded" in text and "AI model" in text
+        assert "Ask the AI analyst" in text and "not graded" in text and "AI model" in text
         assert "Save only questions you wrote yourself" not in text, "owner warning must not show in public mode"
         assert [b for b in at.button if b.label == "Ask live"] and not any("$0.15" in b.label for b in at.button)
         assert at.button[-1].proto.type == "primary"

@@ -698,7 +698,7 @@ def progress_display(st):
 def main():
     import streamlit as st
 
-    st.set_page_config(page_title="Ask the Olist analyst")
+    st.set_page_config(page_title="Ask the AI analyst")
     mode = demo_mode(os.environ)
     owner = mode == "owner"
 
@@ -707,7 +707,7 @@ def main():
         return {"lock": threading.Lock(), "daily": DailyCap(daily_cap_limit(os.environ))}
 
     shared_state = shared()
-    st.title("Ask the Olist analyst")
+    st.title("Ask the AI analyst")
     st.write(INTRO)
     st.info(NOTICE)
     if owner:
