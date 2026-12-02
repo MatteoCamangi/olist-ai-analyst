@@ -190,7 +190,8 @@ def test_model_and_visitor_text_is_plain_text():
 
 
 def test_notice_and_owner_warning_text():
-    assert "not graded" in ask.NOTICE and "README" in ask.NOTICE and "AI model" in ask.NOTICE
+    assert "not graded" in ask.FOOTER and "README" in ask.FOOTER and "AI model and can be wrong" in ask.FOOTER
+    assert not any(hasattr(ask, n) for n in ("NOTICE", "NOTICE_LINKED", "LIMITS_NOTE")), "the paragraphs under the button are gone"
     assert ask.OWNER_WARNING == "Save only questions you wrote yourself; never copy a question from the eval files."
 
 
@@ -1410,13 +1411,11 @@ def test_page_order_wide_layout_and_no_banner():
             assert [t for t, _ in flat(left)][0] == "text_area" and "Ask live" in [v for _, v in flat(left)]
             assert "Saved questions" in [v for _, v in flat(right)] and "Ask live" not in [v for _, v in flat(right)]
             left_flat = flat(left)
-            notice_at = [v for _, v in left_flat].index(ask.NOTICE_LINKED)
-            assert notice_at > [v for _, v in left_flat].index("Ask live"), "the notice sits under the Ask live button"
-            assert ask.NOTICE not in [v for _, v in flat(right)] and ask.README_URL in ask.NOTICE_LINKED
+            under = " ".join(str(v) for _, v in left_flat)
+            assert "AI model" not in under and "not graded" not in under and "daily total" not in under, "no paragraphs under the button"
             # the remaining-questions line sits beside the button, public mode only, with no mention of cost
             left_text = " ".join(str(v) for _, v in flat(left))
             assert ("2 of 2 live questions left" in left_text) == (mode is None) and "cost" not in left_text.lower() and "$" not in left_text
-            assert (ask.LIMITS_NOTE in left_text) == (mode is None), "the limits note is for visitors only"
             assert "everyone" not in left_text and "today" not in left_text.lower(), "the daily remaining count is never shown"
             at.button[[b.label for b in at.button].index("Slowest state")].click().run()
             top = [(e.type, getattr(e, "value", None)) for k, e in sorted(at.main.children.items())]
@@ -1512,9 +1511,12 @@ def test_saved_question_buttons_show_the_full_question_with_a_tooltip_and_scoped
 
 
 def test_data_disclaimer_footer_in_both_modes():
-    assert ask.FOOTER == ("Demo project on public data: the [Olist Brazilian E-Commerce dataset]"
-                          "(https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Kaggle, CC BY-NC-SA 4.0). "
-                          "Not affiliated with or endorsed by Olist. For non-commercial use.")
+    assert ask.FOOTER == ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
+                          "graded results are in the [README](https://github.com/MatteoCamangi/olist-ai-analyst#readme). "
+                          "Demo project on public data: the [Olist Brazilian E-Commerce dataset]"
+                          "(https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce) (Kaggle, CC BY-NC-SA 4.0), "
+                          "not affiliated with or endorsed by Olist, for non-commercial use.")
+    assert f"]({ask.README_URL})" in ask.FOOTER and f"]({ask.DATASET_URL})" in ask.FOOTER and "\n" not in ask.FOOTER
     assert ask.DATASET_URL == "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
     for mode in (None, "owner"):
         with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
@@ -1549,9 +1551,11 @@ def test_data_guide_note_only_while_no_answer_is_on_screen():
             assert not at.exception and captions(at).count(ask.GUIDE_NOTE) == 1, mode  # the constant as it is: static text
             columns = [e for e in at.main.children.values() if e.type == "flex_container"][1]
             left = [v for _, v in flat([columns.children[k] for k in sorted(columns.children)][0])]
-            assert left.index("Ask live") < left.index(ask.NOTICE_LINKED) < left.index(ask.GUIDE_NOTE), "last in the left column"
-            if mode is None:
-                assert left.index(ask.LIMITS_NOTE) < left.index(ask.GUIDE_NOTE)
+            # directly under the Ask live row (button and counter): only the empty progress slot lies between
+            row_at = left.index("Ask live")
+            assert left[-1] == ask.GUIDE_NOTE and left.index(ask.GUIDE_NOTE) > row_at, "last in the left column"
+            between = [(t, v) for t, v in flat([columns.children[k] for k in sorted(columns.children)][0])][row_at + 1:-1]
+            assert all(t in ("empty", "column") or str(v).endswith("live questions left") for t, v in between), between
             assert not at.expander, "no expander before an answer"
             at.button[[b.label for b in at.button].index("Slowest state")].click().run()  # a saved answer
             assert not at.exception and ask.GUIDE_NOTE not in captions(at), mode
@@ -1587,28 +1591,27 @@ def test_repo_link_next_to_the_title_in_both_modes():
     assert 'vertical_alignment="bottom"' in (HERE / "ask.py").read_text() and "st.columns([5, 1]" in (HERE / "ask.py").read_text()
 
 
-def test_limits_note_counter_and_status_next_to_the_button():
-    assert ask.LIMITS_NOTE == (f"Live questions are limited: {ask.SESSION_LIMIT} per visit, plus a small daily total shared by all "
-                               "visitors. Saved questions are always free and unlimited.")
-    assert str(ask.DEFAULT_DAILY_CAP) not in ask.LIMITS_NOTE and "daily total" in ask.LIMITS_NOTE
+def test_limits_tooltip_counter_and_status_next_to_the_button():
+    assert ask.LIMITS_HELP == ("Live questions are limited per visit and by a small daily total shared by all visitors. "
+                               "Saved questions are free and unlimited.")
+    assert str(ask.DEFAULT_DAILY_CAP) not in ask.LIMITS_HELP
     with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
         owner = ui_run("owner", "approved", None)
-        assert ask.LIMITS_NOTE not in screen_text(owner) and "live questions left" not in screen_text(owner), "owner mode: no limits note"
+        assert "live questions left" not in screen_text(owner), "owner mode: no counter"
+        assert not [c for c in owner.caption if c.proto.help == ask.LIMITS_HELP]
         public = ui_run(None, "approved", None)
-        assert ask.LIMITS_NOTE in [c.value for c in public.caption]
-        assert "1 of 2 live questions left" in [c.value for c in public.caption], "the counter already shows the question just used"
-        # the progress status sits in the left column, under the Ask live button and above the limits note and the disclaimer
+        counter = [c for c in public.caption if c.value == "1 of 2 live questions left"]
+        assert len(counter) == 1, "the counter already shows the question just used"
+        assert counter[0].proto.help == ask.LIMITS_HELP, "the limits are explained in the counter's tooltip"
+        assert ask.LIMITS_HELP not in [str(c.value) for c in public.caption], "and not as a paragraph"
+        # the progress status sits in the left column, right under the Ask live button
         left = [e for e in public.main.children.values() if e.type == "flex_container"][1].children[0]
         inside = flat(left)
         kinds = [t for t, _ in inside]
         order = [(t, str(v)) for t, v in inside]
         assert "status" not in kinds and not public.status, "the progress box is gone once the run has finished"
         assert "empty" in kinds, "its slot is in the left column, right under the button"
-        ask_at = order.index(("button", "Ask live"))
-        status_at = kinds.index("empty")
-        limits_at = [v for _, v in order].index(ask.LIMITS_NOTE)
-        notice_at = [v for _, v in order].index(ask.NOTICE_LINKED)
-        assert ask_at < status_at < limits_at < notice_at
+        assert order.index(("button", "Ask live")) < kinds.index("empty")
         assert "everyone" not in screen_text(public) and "today" not in screen_text(public).lower()
         # the counter goes down with each live question; at zero a visitor gets the existing session message
         with environment(DEMO_MODE=None, OLIST_AGENT_API_KEY=KEY):
@@ -1636,8 +1639,8 @@ def test_ai_caption_notice_and_owner_save_label_and_tooltip():
             assert qline == f"{ask.md_plain('Which state is slowest?')}  ·  {ask.AI_CAPTION}"
             assert "**Question**" not in [str(m.value) for m in at.markdown] and not at.divider
             assert "About this demo" not in [e.label for e in at.expander], "the About this demo expander is gone"
-            assert ask.NOTICE_LINKED in captions and "not graded" in ask.NOTICE_LINKED and "AI model and can be wrong" in ask.NOTICE_LINKED
-            assert f"[README]({ask.README_URL})" in ask.NOTICE_LINKED and ask.README_URL.startswith("https://github.com/")
+            assert captions.count(ask.FOOTER) == 1 and flat(at.main)[-1] == ("caption", ask.FOOTER), "the footer follows the answer"
+            assert len([c for c in captions if "not graded" in c]) == 1 and ask.README_URL.startswith("https://github.com/")
             assert "writes and runs the SQL" in ask.INTRO and "one retry and then goes to a person" in ask.INTRO
             if mode is None:
                 assert not save_buttons(at) and not at.text_input, "public mode: no label box, no Save"
