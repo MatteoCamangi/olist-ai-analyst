@@ -140,7 +140,6 @@ FOOTER = ("Answers are written by an AI model and can be wrong. Answers to your 
           f"results are in the [README]({README_URL}). Demo project on public data: the "
           f"[Olist Brazilian E-Commerce dataset]({DATASET_URL}) (Kaggle, CC BY-NC-SA 4.0), not affiliated with or "
           "endorsed by Olist, for non-commercial use.")
-AI_CAPTION = "AI-generated, can be wrong"
 LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
 # delivered order was placed 2018-08-29; docs/metrics.md and docs/data_notes.md: no refund, return, cost or commission data.
@@ -1036,7 +1035,7 @@ def main():
                     st.button(plain_label(ex["label"]), key=f"example_{i}", help=md_plain(ex["question"], OWNER_MAX_QUESTION_CHARS),
                               width="stretch", on_click=open_saved, args=(st.session_state, ex))
     if shown:
-        st.caption(f"{md_plain(shown['question'], OWNER_MAX_QUESTION_CHARS)}  ·  {AI_CAPTION}")
+        st.caption(md_plain(shown['question'], OWNER_MAX_QUESTION_CHARS))
         try:
             render_view(shown["view"], st, owner=owner)
         except Exception as exc:  # a result that cannot be drawn must not hide the owner's Save button
