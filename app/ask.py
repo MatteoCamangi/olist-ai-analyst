@@ -148,6 +148,12 @@ DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Br
              "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
              "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
              "about margins or profitability can't be answered.")
+# What is in the data, shown under the notice while no answer is on screen. Static text; the wording follows
+# dbt/models/marts/_marts.yml and docs/metrics.md. Three lines ("  \n" is a line break in markdown); the first wraps.
+GUIDE_NOTE = ("In the data: orders (status, dates, delivery times, review scores, customer city and state), repeat purchases "
+              "by customer, products and their categories, anonymous sellers, and item prices and freight.  \n"
+              "Revenue is the price of items in delivered orders, without freight, in Brazilian reais.  \n"
+              "Not sure what to ask? Try one of the saved questions.")
 OWNER_WARNING = "Save only questions you wrote yourself; never copy a question from the eval files."
 INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
          "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
@@ -994,6 +1000,7 @@ def main():
         if not owner:
             st.caption(LIMITS_NOTE)
         st.caption(NOTICE_LINKED)
+        guide_slot = st.empty()  # filled below, only while no answer is on screen
     with right:
         saved_slot = st.container()  # filled below, once it is known whether an answer is on screen
 
@@ -1016,6 +1023,8 @@ def main():
     if owner and st.session_state.get("failure"):
         show_failure(st.session_state["failure"], st)
     shown = st.session_state.get("shown")
+    if not shown:  # the same condition that keeps the saved questions open
+        guide_slot.caption(GUIDE_NOTE)
     with saved_slot:
         if examples:
             # before an answer the saved questions are open on the page; with an answer on screen they fold into an
