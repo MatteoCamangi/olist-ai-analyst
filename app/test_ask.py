@@ -1422,9 +1422,9 @@ def test_page_order_wide_layout_and_no_banner():
             kinds = [t for t, _ in top]
             assert ("markdown", "**Question**") not in top and "divider" not in kinds, "no Question heading, no divider"
             cols = kinds.index("flex_container", kinds.index("flex_container") + 1)  # the second row: question box and examples
-            caption = next(i for i, (t, v) in enumerate(top) if t == "caption" and str(v).endswith(ask.AI_CAPTION))
+            asked = ask.md_plain("Which state has the slowest deliveries overall in the whole data?", ask.OWNER_MAX_QUESTION_CHARS)
+            caption = top.index(("caption", asked))  # the question line, nothing added to it
             assert cols < caption and kinds[caption + 1] == "subheader", "the answer area is outside the columns; the headline follows the question line"
-            assert "Which state has the slowest deliveries overall in the whole data?" in top[caption][1]
 
 
 def test_saved_questions_fold_into_an_expander_once_an_answer_is_shown():
@@ -1445,7 +1445,7 @@ def test_saved_questions_fold_into_an_expander_once_an_answer_is_shown():
         assert len(inside) == 3 and ask.plain_label(LONG_QUESTION) in [b.label for b in inside]
         # clicking another saved question inside the expander still shows its answer at once
         [b for b in box[0].button if b.label == ask.plain_label("What share of delivered orders arrived late, by customer state and month?")][0].click().run()
-        assert not at.exception and any("What share of delivered orders arrived late" in c.value and c.value.endswith(ask.AI_CAPTION) for c in at.caption)
+        assert not at.exception and ask.md_plain("What share of delivered orders arrived late, by customer state and month?") in [c.value for c in at.caption]
         assert "21.41%" in screen_text(at)
         assert [e.proto.expanded for e in at.expander if e.label == "Saved questions"] == [False]
 
@@ -1465,7 +1465,7 @@ def test_example_buttons_with_and_without_a_label():
         text = screen_text(at)
         assert "Which state has the slowest deliveries overall in the whole data?" in text, "the full question"
         assert "21.41%" in text and not at.exception, "and the saved answer"
-        assert [c.value for c in at.caption if c.value.endswith(ask.AI_CAPTION)]
+        assert ask.md_plain("Which state has the slowest deliveries overall in the whole data?") in [c.value for c in at.caption]
         # a label that is not a string, or blank, falls back to the full question
         data = json.loads(next(Path(tmp).glob("which-state*.json")).read_text())
         for odd in (5, "", "   ", None):
@@ -1628,15 +1628,14 @@ def test_limits_tooltip_counter_and_status_next_to_the_button():
         assert out["kind"] == "refused" and out["message"] == ask.MSG_DAILY
 
 
-def test_ai_caption_notice_and_owner_save_label_and_tooltip():
+def test_question_caption_footer_and_owner_save_label_and_tooltip():
     for mode in (None, "owner"):
         with tempfile.TemporaryDirectory() as tmp, demos_in(tmp):
             at = ui_run(mode, "approved", [good_chart("bar")])
             assert not at.exception
             captions = [c.value for c in at.caption]
-            assert len([c for c in captions if c.endswith(ask.AI_CAPTION)]) == 1, "one question line with the caption, per answer"
-            qline = [c for c in captions if c.endswith(ask.AI_CAPTION)][0]
-            assert qline == f"{ask.md_plain('Which state is slowest?')}  ·  {ask.AI_CAPTION}"
+            assert captions.count(ask.md_plain('Which state is slowest?')) == 1, "one question line per answer, only the question"
+            assert not hasattr(ask, "AI_CAPTION") and "AI-generated" not in screen_text(at), "no per-answer disclaimer"
             assert "**Question**" not in [str(m.value) for m in at.markdown] and not at.divider
             assert "About this demo" not in [e.label for e in at.expander], "the About this demo expander is gone"
             assert captions.count(ask.FOOTER) == 1 and flat(at.main)[-1] == ("caption", ask.FOOTER), "the footer follows the answer"
