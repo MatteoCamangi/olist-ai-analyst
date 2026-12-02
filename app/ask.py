@@ -115,8 +115,6 @@ ANSWER_SCHEMA = {
 CURRENCY_NOTE = ("Amounts are shown in Brazilian reais (R$). The dataset's field descriptions do not name a currency; "
                  "this follows from it being Brazilian marketplace data.")
 
-NOTICE = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; "
-          "results of graded runs are in the README.")
 REPO_URL = "https://github.com/MatteoCamangi/olist-ai-analyst"  # the one place the repository address is written
 README_URL = REPO_URL + "#readme"
 # Static markup built only from our own constants: a small muted link, right-aligned, at the baseline of the title row.
@@ -133,13 +131,15 @@ SAVED_QUESTION_CSS = """<style>
   overflow: visible !important; text-overflow: clip !important; text-align: left; overflow-wrap: anywhere; }
 [class*="st-key-example_"] button p { margin: 0; }
 </style>"""
-# Built from SESSION_LIMIT, so the note never disagrees with the limit. The daily total is not named, and its remaining
-# count is never shown.
-LIMITS_NOTE = (f"Live questions are limited: {SESSION_LIMIT} per visit, plus a small daily total shared by all visitors. "
-               "Saved questions are always free and unlimited.")
+# The tooltip of the "N of 2 live questions left" counter (public mode). The daily total is not named, and its
+# remaining count is never shown.
+LIMITS_HELP = ("Live questions are limited per visit and by a small daily total shared by all visitors. "
+               "Saved questions are free and unlimited.")
 DATASET_URL = "https://www.kaggle.com/datasets/olistbr/brazilian-ecommerce"
-FOOTER = (f"Demo project on public data: the [Olist Brazilian E-Commerce dataset]({DATASET_URL}) (Kaggle, CC BY-NC-SA 4.0). "
-          "Not affiliated with or endorsed by Olist. For non-commercial use.")
+FOOTER = ("Answers are written by an AI model and can be wrong. Answers to your own questions are not graded; graded "
+          f"results are in the [README]({README_URL}). Demo project on public data: the "
+          f"[Olist Brazilian E-Commerce dataset]({DATASET_URL}) (Kaggle, CC BY-NC-SA 4.0), not affiliated with or "
+          "endorsed by Olist, for non-commercial use.")
 AI_CAPTION = "AI-generated, can be wrong"
 LABEL_CHARS = 40  # longest label the owner can type; a saved question without a label is shown in full
 # Checked against the marts: 99,441 orders placed 2016-09-04 to 2018-10-17 (329 in 2016, 20 after August 2018); the last
@@ -148,7 +148,7 @@ DATA_NOTE = ("About the data: a public dataset of about 100,000 orders from a Br
              "(the first order is from September 2016 and the last from October 2018). Orders that were delivered were all "
              "placed by August 2018, so recent questions are limited to that. It has no cost or profit data, so questions "
              "about margins or profitability can't be answered.")
-# What is in the data, shown under the notice while no answer is on screen. Static text; the wording follows
+# What is in the data, shown under the Ask live row while no answer is on screen. Static text; the wording follows
 # dbt/models/marts/_marts.yml and docs/metrics.md. Three lines ("  \n" is a line break in markdown); the first wraps.
 GUIDE_NOTE = ("In the data: orders (status, dates, delivery times, review scores, customer city and state), repeat purchases "
               "by customer, products and their categories, anonymous sellers, and item prices and freight.  \n"
@@ -158,7 +158,6 @@ OWNER_WARNING = "Save only questions you wrote yourself; never copy a question f
 INTRO = ("Ask a business question about the Olist Brazilian e-commerce data in plain English. An analyst agent writes "
          "and runs the SQL, a reviewer agent checks the answer, and anything the reviewer is not happy with gets one "
          "retry and then goes to a person.")
-NOTICE_LINKED = NOTICE.replace("the README", f"the [README]({README_URL})")
 STATUSES = ("approved", "approved_after_retry", "needs_human_review", "analyst_failed")
 FAILED_BADGE = ("error", "The analyst could not answer this question")  # the only badge left: no "approved" badges
 CHART_NOTE = "Chart drawn from the analyst's query results"
@@ -997,9 +996,6 @@ def main():
         asked = ask_col.button("Ask live", type="primary")
         counter = left_col.empty()  # filled after the run below, so it already shows the question just used
         status_slot = st.empty()  # the progress box of a live run appears here, right under the button, and is removed after
-        if not owner:
-            st.caption(LIMITS_NOTE)
-        st.caption(NOTICE_LINKED)
         guide_slot = st.empty()  # filled below, only while no answer is on screen
     with right:
         saved_slot = st.container()  # filled below, once it is known whether an answer is on screen
@@ -1017,7 +1013,8 @@ def main():
             st.session_state["message"] = outcome["message"]
 
     if not owner:
-        counter.caption(f"{max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))} of {SESSION_LIMIT} live questions left")
+        counter.caption(f"{max(0, SESSION_LIMIT - st.session_state.get('live_runs', 0))} of {SESSION_LIMIT} live questions left",
+                        help=LIMITS_HELP)
     if st.session_state.get("message"):
         st.warning(st.session_state["message"])
     if owner and st.session_state.get("failure"):
