@@ -1533,6 +1533,34 @@ def test_data_disclaimer_footer_in_both_modes():
             assert [i for i, (t, v) in enumerate(flat(owner_live.main)) if v == "Save as example"][0] < len(flat(owner_live.main)) - 1
 
 
+def test_data_guide_note_only_while_no_answer_is_on_screen():
+    assert ask.GUIDE_NOTE.split("  \n") == [
+        "In the data: orders (status, dates, delivery times, review scores, customer city and state), repeat purchases "
+        "by customer, products and their categories, anonymous sellers, and item prices and freight.",
+        "Revenue is the price of items in delivered orders, without freight, in Brazilian reais.",
+        "Not sure what to ask? Try one of the saved questions."] and "$" not in ask.GUIDE_NOTE
+    assert not any(w in ask.GUIDE_NOTE.lower() for w in ("2016", "2017", "2018", "cost", "profit")), "said in the data note"
+    def captions(at):
+        return [c.value for c in at.caption]
+    for mode in (None, "owner"):
+        with tempfile.TemporaryDirectory() as tmp, demos_in(tmp), environment(DEMO_MODE=mode, OLIST_AGENT_API_KEY=None):
+            write_examples(tmp)
+            at = wrapped_main().run()
+            assert not at.exception and captions(at).count(ask.GUIDE_NOTE) == 1, mode  # the constant as it is: static text
+            columns = [e for e in at.main.children.values() if e.type == "flex_container"][1]
+            left = [v for _, v in flat([columns.children[k] for k in sorted(columns.children)][0])]
+            assert left.index("Ask live") < left.index(ask.NOTICE_LINKED) < left.index(ask.GUIDE_NOTE), "last in the left column"
+            if mode is None:
+                assert left.index(ask.LIMITS_NOTE) < left.index(ask.GUIDE_NOTE)
+            assert not at.expander, "no expander before an answer"
+            at.button[[b.label for b in at.button].index("Slowest state")].click().run()  # a saved answer
+            assert not at.exception and ask.GUIDE_NOTE not in captions(at), mode
+            assert ask.GUIDE_NOTE not in [v for _, v in flat(at.main)]
+        live_answer = ui_run(mode, "approved", [good_chart("bar")])
+        assert not live_answer.exception and live_answer.session_state["shown"]["live"] is True
+        assert ask.GUIDE_NOTE not in captions(live_answer), mode
+
+
 def test_repo_link_next_to_the_title_in_both_modes():
     assert ask.REPO_URL == "https://github.com/MatteoCamangi/olist-ai-analyst" and ask.README_URL == ask.REPO_URL + "#readme"
     assert (HERE / "ask.py").read_text().count("github.com/") == 1, "the address is written once"
